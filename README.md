@@ -23,7 +23,7 @@
 Turncoat checks Chrome extensions for risky behaviour. It compares an update with the version before it, or checks a new extension before you install it. It is a web app that runs locally on your computer and opens in your browser.
 
 > [!NOTE]
-> **Status: In development.** Phase 1 of 7, the foundation, is built. **Turncoat cannot check an extension yet.** You can install it, start it and see the backend and frontend connect. Everything else here describes the planned design.
+> **Status: In development.** Phases 1 and 2 of 7 are built. **Turncoat cannot analyse an extension yet.** You can upload ZIP files, and it checks that they are undamaged and safe to unpack. Everything else here describes the planned design.
 
 ## The problem
 
@@ -120,7 +120,7 @@ cd frontend
 npm run dev
 ```
 
-Open <http://127.0.0.1:5173>. The page should show **Status: ok**. Press Ctrl+C in each terminal to stop.
+Open <http://127.0.0.1:5173>. The page should show **Status: ok** and an upload form. Press Ctrl+C in each terminal to stop.
 
 ### 5. Run the tests
 
@@ -152,18 +152,16 @@ The test browser is not needed until Phase 4, so there is nothing else to downlo
 
 ## Features
 
-All features are planned.
-
-| Feature | What it will do |
-| --- | --- |
-| Upload integrity | Confirm each file arrived intact, and reject damaged or unsafe ZIP files |
-| File analysis | Find permissions, website access, server addresses and risky code without running it |
-| Identical test runs | Repeat the same actions in a fresh Chromium profile each time |
-| Traffic recording | Record every outgoing request and stop any from reaching the internet |
-| Decoy data detection | Look for the fake password and cookie in outgoing requests, as plain text and Base64 |
-| Explainable risk score | Give an update a score from 0 to 100, built from four fixed categories |
-| First-install report | List what an extension can do and what it did, without a score |
-| Evidence report | Show the address, time and data sent for suspicious requests, with advice |
+| Feature | What it does | Status |
+| --- | --- | --- |
+| Upload integrity | Confirm each file arrived intact, and reject damaged or unsafe ZIP files | Built |
+| File analysis | Find permissions, website access, server addresses and risky code without running it | Planned |
+| Identical test runs | Repeat the same actions in a fresh Chromium profile each time | Planned |
+| Traffic recording | Record every outgoing request and stop any from reaching the internet | Planned |
+| Decoy data detection | Look for the fake password and cookie in outgoing requests, as plain text and Base64 | Planned |
+| Explainable risk score | Give an update a score from 0 to 100, built from four fixed categories | Planned |
+| First-install report | List what an extension can do and what it did, without a score | Planned |
+| Evidence report | Show the address of each suspicious request and whether it carried decoy data, with advice | Planned |
 
 ### Risk score
 
@@ -191,7 +189,7 @@ The score applies to update checks only. Each category counts once, and only if 
 | Python | Core analysis |
 | Flask | Local web API |
 | React, TypeScript and Vite | Web interface |
-| SQLite | Stores runs, findings and recorded requests |
+| SQLite | Stores runs, findings and request summaries |
 | Playwright | Automates the browser so every run gets identical actions |
 | Chromium | Test browser, using the build bundled with Playwright |
 | mitmproxy | Records outgoing traffic |
@@ -203,7 +201,7 @@ The score applies to update checks only. Each category counts once, and only if 
 ## Sample report
 
 > [!IMPORTANT]
-> **This is an example, not real output.** It illustrates the planned report using the demo scenario below. The time and wording are placeholders.
+> **This is an example, not real output.** It illustrates the planned report using the demo scenario below. The wording is a placeholder.
 
 **Notes: version 1 → version 2**
 
@@ -218,9 +216,9 @@ The score applies to update checks only. Each category counts once, and only if 
 
 **Evidence**
 
-| Address | Time | Data sent |
-| --- | --- | --- |
-| `http://localhost:5002` | 12:00:00 | Fake password, found as plain text |
+| Request | Decoy data |
+| --- | --- |
+| `POST http://localhost:5002/collect` | Fake password, found as plain text |
 
 **Advice:** Do not use this update. Remove the extension if it has already been installed.
 
@@ -241,7 +239,7 @@ The planned demo uses a purpose-built sample extension called **Notes**. Both ve
 | Phase | Status |
 | --- | --- |
 | 1. Architecture and foundation | Complete |
-| 2. Safe upload and integrity checks | Planned |
+| 2. Safe upload and integrity checks | Complete |
 | 3. File analysis | Planned |
 | 4. Sandbox runs and traffic capture | Planned |
 | 5. Comparison and scoring | Planned |
@@ -276,6 +274,7 @@ Turncoat's focus is to be small, open and explainable, with evidence for every f
 - Run unknown real extensions only inside a virtual machine. The test browser is not a security boundary for your computer.
 - Keep all test traffic on localhost.
 - Never use real accounts or passwords.
+- Uploaded files are deleted when a check ends, or after 1 hour if it never starts. See [what is kept](docs/ARCHITECTURE.md#what-is-kept).
 - Never commit certificates, keys, browser profiles or uploaded files.
 
 ## Documentation

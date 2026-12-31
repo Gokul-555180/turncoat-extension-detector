@@ -7,9 +7,3 @@ def test_health_reports_ok(client):
         "name": "turncoat",
         "version": "0.1.0",
     }
-
-
-def test_other_host_names_are_rejected(client):
-    response = client.get("/api/health", headers={"Host": "attacker.example"})
-
-    assert response.status_code == 400

@@ -16,37 +16,33 @@ CREATE TABLE IF NOT EXISTS runs (
     CHECK ((error IS NOT NULL) = (status = 'failed'))
 );
 
--- Files are stored only after the browser and server hashes match, so one
--- hash column is enough. It is checked again before analysis.
+-- What was uploaded. The files themselves are deleted when the run ends.
+-- They are stored only after the browser and server hashes match, so one hash
+-- column is enough. All three text columns come from an untrusted upload.
 CREATE TABLE IF NOT EXISTS uploaded_files (
-    id                INTEGER PRIMARY KEY,
     run_id            TEXT NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
     role              TEXT NOT NULL CHECK (role IN ('old', 'new', 'single')),
     original_name     TEXT NOT NULL,
-    stored_name       TEXT NOT NULL UNIQUE,
     sha256            TEXT NOT NULL
         CHECK (length(sha256) = 64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
-    size_bytes        INTEGER NOT NULL CHECK (size_bytes > 0),
-    extension_name    TEXT,
-    extension_version TEXT,
+    extension_name    TEXT NOT NULL,
+    extension_version TEXT NOT NULL,
 
-    UNIQUE (run_id, role)
+    PRIMARY KEY (run_id, role)
 );
 
+-- A summary only. Headers, bodies and query strings are never stored here, and
+-- decoy data in a host or path is masked before the row is written.
 CREATE TABLE IF NOT EXISTS observed_requests (
     id          INTEGER PRIMARY KEY,
     run_id      TEXT NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
-    browser_run TEXT NOT NULL CHECK (browser_run IN ('clean', 'old', 'new', 'single')),
-    sequence    INTEGER NOT NULL,
-    observed_at TEXT NOT NULL,
+    browser_run TEXT NOT NULL CHECK (browser_run IN ('baseline', 'old', 'new')),
     method      TEXT NOT NULL,
-    url         TEXT NOT NULL,
+    scheme      TEXT NOT NULL,
     host        TEXT NOT NULL,
     port        INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535),
-    body        BLOB NOT NULL,
-    stubbed     INTEGER NOT NULL CHECK (stubbed IN (0, 1)),
-
-    UNIQUE (run_id, browser_run, sequence)
+    path        TEXT NOT NULL CHECK (instr(path, '?') = 0 AND instr(path, '#') = 0),
+    decoy_seen  INTEGER NOT NULL CHECK (decoy_seen IN (0, 1))
 );
 
 CREATE TABLE IF NOT EXISTS findings (

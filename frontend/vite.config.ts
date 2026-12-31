@@ -12,7 +12,13 @@ export default defineConfig(({ mode }) => {
       port: 5173,
       strictPort: true,
       // The browser sees one address, so the backend needs no CORS rules.
-      proxy: { "/api": `http://127.0.0.1:${backendPort}` },
+      proxy: {
+        "/api": {
+          target: `http://127.0.0.1:${backendPort}`,
+          // Send the backend's own address as Host, because it rejects others.
+          changeOrigin: true,
+        },
+      },
     },
   };
 });

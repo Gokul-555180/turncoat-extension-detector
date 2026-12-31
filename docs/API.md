@@ -3,17 +3,26 @@
 The interface between the frontend and the backend.
 
 > [!NOTE]
-> **Only `GET /api/health` is built.** The other endpoints are the planned contract and may change as each phase is built. Until then they return 404.
+> **`GET /api/health` and `POST /api/runs` are built.** The other endpoints are the planned contract and may change as each phase is built. Until then they do not work.
 
-Base address: `http://127.0.0.1:5000`. All responses are JSON unless stated otherwise. Times are ISO 8601 in UTC.
+Base address: `http://127.0.0.1:5000`. All responses are JSON, including errors. Times are ISO 8601 in UTC.
 
 | Method | Path | Purpose | Status |
 | --- | --- | --- | --- |
 | GET | `/api/health` | Check that the backend is running | Built |
-| POST | `/api/runs` | Upload files and start a check | Uploads in Phase 2 |
+| POST | `/api/runs` | Upload files and queue a check | Built. Checks start running in later phases |
 | GET | `/api/runs` | List past checks | Phase 5 |
 | GET | `/api/runs/{id}` | Status and result of one check | Phase 5 |
-| GET | `/api/runs/{id}/requests` | Requests recorded during a check | Phase 5 |
+| GET | `/api/runs/{id}/requests` | Summary of the requests made during a check | Phase 5 |
+
+## Who may call the API
+
+Only pages on this computer. Every request is checked before anything else happens.
+
+| HTTP | `code` | Rejected because |
+| ---: | --- | --- |
+| 403 | `forbidden_host` | The `Host` header is not `localhost` or `127.0.0.1` on the app's port |
+| 403 | `forbidden_origin` | Another website sent the request. Only the app's own port and the development port 5173 are allowed |
 
 ## GET /api/health
 
@@ -37,9 +46,9 @@ Request type: `multipart/form-data`.
 | `single` | – | The ZIP |
 | `single_sha256` | – | Hash computed in the browser |
 
-Hashes are 64 lowercase hexadecimal characters.
+Hashes are 64 lowercase hexadecimal characters. Each ZIP can be at most 20 MB, so an update check can send two files of that size.
 
-**202:** the files passed every integrity check and the run is queued.
+**202:** the files passed every integrity check and the run is queued. No analysis exists yet, so the run stays queued until the files are deleted after 1 hour. It is then marked `failed`.
 
 ```json
 { "id": "RUN_ID", "status": "queued" }
@@ -52,9 +61,11 @@ Hashes are 64 lowercase hexadecimal characters.
 | 400 | `invalid_request` | A field is missing, unexpected or malformed |
 | 400 | `hash_mismatch` | The file changed between the browser and the server |
 | 400 | `damaged_archive` | Not a readable ZIP, or a CRC check failed |
-| 400 | `unsafe_archive` | Path traversal, symlink, encrypted or duplicate entry |
+| 400 | `unsafe_archive` | Path traversal, symlink, special file, encrypted or duplicate entry, a file name that is not allowed, unusual compression, or data hidden outside the listed files |
 | 400 | `unsupported_extension` | No valid `manifest.json`, or not Manifest V3 |
 | 413 | `too_large` | Over the upload, unpacked or file-count limit |
+
+A rejected upload leaves nothing behind: no file and no run.
 
 ## GET /api/runs
 
@@ -94,7 +105,6 @@ Hashes are 64 lowercase hexadecimal characters.
       "role": "old",
       "original_name": "notes-v1.zip",
       "sha256": "…",
-      "size_bytes": 1200,
       "extension_name": "Notes",
       "extension_version": "1.0.0"
     }
@@ -114,7 +124,7 @@ Hashes are 64 lowercase hexadecimal characters.
 }
 ```
 
-These values are examples, not real output.
+These values are examples, not real output. `original_name`, `extension_name` and `extension_version` are untrusted text chosen by whoever made the file.
 
 A completed **first-install check** has no `score`, `level` or `findings`. It has two lists instead, whose items have the same shape as a finding:
 
@@ -128,6 +138,8 @@ A **failed** run has a message in `error` and no result fields. It must never be
 
 ## GET /api/runs/{id}/requests
 
+Returns a summary only. Headers, bodies and query strings are deleted when the run ends and are never stored.
+
 **200**
 
 ```json
@@ -136,29 +148,33 @@ A **failed** run has a message in `error` and no result fields. It must never be
     {
       "id": 12,
       "browser_run": "new",
-      "sequence": 7,
-      "observed_at": "2026-01-01T12:00:30Z",
       "method": "POST",
-      "url": "http://localhost:5002/collect",
+      "scheme": "http",
       "host": "localhost",
       "port": 5002,
-      "body_base64": "…",
-      "stubbed": false
+      "path": "/collect",
+      "decoy_seen": true
     }
   ]
 }
 ```
 
-`browser_run` is `clean`, `old`, `new` or `single`. `stubbed` is true when the proxy answered an outside request itself.
+| Field | Meaning |
+| --- | --- |
+| `browser_run` | `baseline` is the clean browser, `old` is the old version, and `new` is the new version or the extension in a first-install check |
+| `path` | Without the query string |
+| `decoy_seen` | Whether decoy data was found anywhere in the request |
+
+If decoy data appears in the host or path, it is masked before it is stored.
 
 Everything in this response comes from an untrusted extension. The frontend must show it as plain text, never as HTML or a clickable link.
 
 ## Error format
 
-Planned for every endpoint. In Phase 1, Flask's default HTML error pages are still used.
+Used by every endpoint. Other possible codes are `not_found`, `method_not_allowed` and `internal_error`.
 
 ```json
-{ "error": { "code": "damaged_archive", "message": "This file is damaged. Download a fresh copy and try again." } }
+{ "error": { "code": "damaged_archive", "message": "notes.zip: This file is incomplete or is not a ZIP file. Please download a fresh copy and try again." } }
 ```
 
 ## Not decided

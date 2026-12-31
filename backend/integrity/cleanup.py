@@ -1,0 +1,44 @@
+"""The only code that deletes files.
+
+Every run has one folder, directly inside the upload folder and named by
+Turncoat. Nothing else is ever deleted.
+"""
+
+import logging
+import re
+import shutil
+from pathlib import Path
+
+log = logging.getLogger(__name__)
+
+RUN_ID = re.compile(r"[0-9a-f]{32}")
+
+
+def run_folder(upload_dir: Path, run_id: str) -> Path:
+    """Return a run's folder. Raise if the ID could point anywhere else."""
+    if not RUN_ID.fullmatch(run_id):
+        raise ValueError(f"Not a run ID: {run_id!r}")
+    if upload_dir.is_symlink() or upload_dir.is_junction():
+        raise RuntimeError(f"{upload_dir} is a link. It must be a normal folder.")
+    return upload_dir / run_id
+
+
+def delete_run_files(upload_dir: Path, run_id: str) -> bool:
+    """Delete one run's files. Return False if something could not be deleted."""
+    folder = run_folder(upload_dir, run_id)
+    try:
+        if folder.is_symlink():
+            folder.unlink()  # removes the link, never what it points to
+        elif folder.exists():
+            shutil.rmtree(folder)  # does not follow links either
+    except OSError as error:
+        log.error("Could not delete the files of run %s: %s", run_id, error)
+        return False
+    return True
+
+
+def stored_run_ids(upload_dir: Path) -> list[str]:
+    """List the runs that still have files."""
+    if not upload_dir.exists():
+        return []
+    return [item.name for item in upload_dir.iterdir() if RUN_ID.fullmatch(item.name)]

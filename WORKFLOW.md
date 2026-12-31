@@ -3,7 +3,7 @@
 How Turncoat will turn an uploaded extension into a report. The main path is an update check. [First-install checks](#first-install-check) reuse the same steps with a different baseline.
 
 > [!NOTE]
-> **Status: In development.** This document describes the planned design. Only the foundation is built so far. See the [roadmap](docs/ROADMAP.md).
+> **Status: In development.** Steps 1 and 2 are built. The rest of this document describes the planned design. See the [roadmap](docs/ROADMAP.md).
 
 [System architecture](#system-architecture) ·
 [User journey](#user-journey) ·
@@ -77,9 +77,9 @@ The frontend talks to the backend through the endpoints in [docs/API.md](docs/AP
 
 ### 1. Upload
 
-The user selects two ZIP files, the old version and the new version, and clicks **Analyse**. Both versions must use Manifest V3.
+The user selects two ZIP files, the old version and the new version, and clicks **Analyse** (labelled **Upload** until analysis is built). Both versions must use Manifest V3.
 
-The browser computes a SHA-256 hash of each file before sending it. The server computes it again, and the two must match.
+The browser computes a SHA-256 hash of each file before sending it. The server computes it again, and the two must match. Requests from other websites are refused.
 
 ### 2. Extract and check
 
@@ -88,9 +88,12 @@ Uploaded archives are untrusted. Turncoat reads every entry to verify its CRC, a
 - **Damage:** an entry that fails its CRC check.
 - **Path traversal:** files that try to write outside their own folder.
 - **Symlinks, encrypted entries or duplicate entries.**
-- **Oversized archives:** more than 20 MB uploaded, 50 MB unpacked or 2000 files.
+- **Hidden data or unusable names:** content outside the listed files, or file names that some systems cannot store.
+- **Oversized archives:** a ZIP over 20 MB, more than 50 MB unpacked, or more than 2000 files.
 
 Each version must contain a valid `manifest.json`. If any check fails, the user sees a clear error and the analysis stops. Turncoat never repairs a damaged file and never silently skips an entry.
+
+Uploaded and unpacked files are deleted as soon as the check ends, whether it succeeds or fails. An upload that is never analysed is deleted after 1 hour.
 
 A CRC catches accidental damage, not deliberate tampering. See [Architecture](docs/ARCHITECTURE.md#uploads).
 
@@ -156,6 +159,9 @@ The report shows:
 - what changed between the versions
 - the evidence: address, time and data sent
 - advice on what to do next
+
+
+The recordings are then deleted. Only a summary of each request is kept: method, address without the query string, and whether decoy data was seen.
 
 See the [sample report](README.md#sample-report) for an illustration.
 

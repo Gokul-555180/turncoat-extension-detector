@@ -1,1 +1,1 @@
-"""Safe upload, hashing and extraction. Built in Phase 2."""
+"""Safe upload, hashing, archive checks, extraction and cleanup."""

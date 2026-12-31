@@ -44,7 +44,7 @@ What each technology does in Turncoat, and why it was chosen.
 
 ## SQLite
 
-**What it does here:** stores runs, uploaded file hashes, findings and recorded requests in one local file.
+**What it does here:** stores runs, uploaded file hashes, findings and request summaries in one local file.
 
 **Why it was chosen:** it comes with Python and needs no separate server. It can also enforce rules, such as never storing a score for a failed run.
 

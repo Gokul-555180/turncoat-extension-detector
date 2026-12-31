@@ -5,7 +5,7 @@ Seven phases, built in order. Each one is finished and checked before the next b
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 1. Architecture and foundation | Folders, data types, database, health endpoint, samples | Complete |
-| 2. Safe upload and integrity checks | Hashing, archive checks, safe extraction | Planned |
+| 2. Safe upload and integrity checks | Hashing, archive checks, safe extraction, deletion | Complete |
 | 3. File analysis | Manifest and code, for both modes | Planned |
 | 4. Sandbox runs and traffic capture | Chromium, mitmproxy, local test servers | Planned |
 | 5. Comparison and scoring | Behaviour, first-install results, score, history | Planned |

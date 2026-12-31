@@ -11,7 +11,7 @@ Turncoat is a local web app that checks Chrome extensions (Manifest V3 only) for
 
 It should stay small, open and explainable, with evidence for every finding.
 
-**Status: In development.** Only Phase 1 is built. Describe unbuilt features as planned, and never document results or commands that have not been tested.
+**Status: In development.** Phases 1 and 2 are built. Describe unbuilt features as planned, and never document results or commands that have not been tested.
 
 Read these before making changes:
 
@@ -31,8 +31,10 @@ turncoat-extension-detector/
 │   ├── __main__.py          Starts the server
 │   ├── config.py            Ports, limits and scoring values
 │   ├── models.py            Data types passed between modules
+│   ├── runs.py              Starts and ends runs, and deletes their files
+│   ├── lock.py              Allows only one running copy
 │   ├── api/                 HTTP endpoints
-│   ├── integrity/           Safe upload, hashing and extraction
+│   ├── integrity/           Safe upload, hashing, extraction and deletion
 │   ├── analysis/            File analysis and comparison
 │   ├── sandbox/             Playwright runs in fresh profiles
 │   ├── capture/             mitmproxy recording
@@ -85,7 +87,7 @@ The score is for update checks only.
 
 Levels: 0–29 Low, 30–59 Medium, 60–100 High.
 
-Upload limits: 20 MB uploaded, 50 MB unpacked, 2000 files.
+Upload limits: 20 MB for each ZIP, 50 MB unpacked, 2000 files. Uploads that are never analysed are deleted after 1 hour.
 
 Never present Low as "safe". It means nothing suspicious was seen in this test.
 
@@ -106,6 +108,10 @@ Never present Low as "safe". It means nothing suspicious was seen in this test.
 - Never run real malware or use real accounts.
 - Never commit certificates, keys, browser profiles or uploaded files.
 - Treat every uploaded extension as hostile. Reject damaged or unsafe archives; never repair them or silently skip a file.
+- Delete uploaded and unpacked files when a run ends, however it ends. Open runs only with `open_run` in `backend/runs.py`, which does this.
+- Never delete anything outside `instance/uploads/`.
+- Store only a summary of each request, never headers, bodies or query strings. Mask decoy data in hosts and paths.
+- Treat extension names, versions and file names as untrusted text.
 - Never import or execute extension code outside the sandbox browser.
 - Show captured data as plain text, never as HTML or links.
 

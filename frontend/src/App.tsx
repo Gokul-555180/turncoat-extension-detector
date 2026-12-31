@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { fetchHealth, type Health } from "./api";
+import { UploadForm } from "./UploadForm";
 
 export function App() {
   const [health, setHealth] = useState<Health | null>(null);
@@ -22,6 +23,9 @@ export function App() {
     <main>
       <h1>Turncoat</h1>
       <p>Catch the update that turns your browser extension against you.</p>
+
+      <h2>Upload</h2>
+      <UploadForm />
 
       <h2>Backend status</h2>
       <div role="status">

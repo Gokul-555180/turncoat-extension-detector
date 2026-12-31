@@ -25,10 +25,9 @@ class FileRole(StrEnum):
 class BrowserRun(StrEnum):
     """Which browser session a request was recorded in."""
 
-    CLEAN = "clean"  # no extension: the first-install baseline
+    BASELINE = "baseline"  # a clean browser with no extension
     OLD = "old"
-    NEW = "new"
-    SINGLE = "single"
+    NEW = "new"  # the new version, or the only one in a first-install check
 
 
 class Section(StrEnum):
@@ -65,7 +64,14 @@ class StoredUpload:
     original_name: str
     path: Path
     sha256: str
-    size_bytes: int
+
+
+@dataclass(frozen=True)
+class ExtensionIdentity:
+    """Name and version from the manifest. Untrusted text: never show as HTML."""
+
+    name: str
+    version: str
 
 
 @dataclass(frozen=True)
@@ -122,6 +128,8 @@ class Decoys:
 
 @dataclass(frozen=True)
 class ObservedRequest:
+    """A full recorded request. Kept only while its check is running."""
+
     browser_run: BrowserRun
     sequence: int
     observed_at: str  # ISO 8601, UTC
@@ -133,6 +141,19 @@ class ObservedRequest:
     # True when the proxy answered an outside request itself. False when the
     # request went to one of Turncoat's own local test servers.
     stubbed: bool
+
+
+@dataclass(frozen=True)
+class RequestSummary:
+    """The only part of a request that is stored after a check ends."""
+
+    browser_run: BrowserRun
+    method: str
+    scheme: str
+    host: str  # decoy data masked
+    port: int
+    path: str  # decoy data masked, no query string
+    decoy_seen: bool
 
 
 @dataclass(frozen=True)

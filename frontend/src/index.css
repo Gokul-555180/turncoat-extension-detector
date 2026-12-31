@@ -10,6 +10,21 @@ main {
   padding: 0 1rem;
 }
 
+form {
+  display: grid;
+  gap: 1rem;
+  justify-items: start;
+}
+
+label {
+  display: grid;
+  gap: 0.25rem;
+}
+
+code {
+  overflow-wrap: anywhere;
+}
+
 dl {
   display: grid;
   grid-template-columns: max-content 1fr;

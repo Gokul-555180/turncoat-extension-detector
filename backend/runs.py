@@ -1,0 +1,178 @@
+"""The life of a check, from accepted upload to deleted files.
+
+A run is queued, then running, then completed or failed. Its files exist only
+until it ends.
+"""
+
+import logging
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from backend import config
+from backend.db import connect
+from backend.integrity.archive import extract_archive
+from backend.integrity.cleanup import delete_run_files, run_folder, stored_run_ids
+from backend.integrity.errors import RejectedUpload
+from backend.integrity.uploads import recheck_hash, upload_path
+from backend.models import (
+    ExtensionIdentity,
+    ExtractedExtension,
+    FileRole,
+    Level,
+    Mode,
+    StoredUpload,
+)
+
+log = logging.getLogger(__name__)
+
+INTERRUPTED = "Turncoat stopped before this check finished. Please upload the files again."
+NO_RESULT = "The check ended without a result."
+UNEXPECTED = "The check failed because of an unexpected error."
+
+
+class RunNotAvailable(Exception):
+    """The run does not exist, has already started or has ended."""
+
+
+def timestamp(moment: datetime | None = None) -> str:
+    # Always this format in UTC, so that times also sort correctly as text.
+    return (moment or datetime.now(UTC)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def queue_run(
+    database: Path,
+    run_id: str,
+    mode: Mode,
+    files: list[tuple[StoredUpload, ExtensionIdentity]],
+) -> None:
+    with closing(connect(database)) as db, db:
+        db.execute(
+            "INSERT INTO runs (id, mode, status, created_at) VALUES (?, ?, 'queued', ?)",
+            (run_id, mode, timestamp()),
+        )
+        db.executemany(
+            "INSERT INTO uploaded_files (run_id, role, original_name, sha256,"
+            " extension_name, extension_version) VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                (run_id, f.role, f.original_name, f.sha256, who.name, who.version)
+                for f, who in files
+            ],
+        )
+
+
+@contextmanager
+def open_run(
+    database: Path, upload_dir: Path, run_id: str
+) -> Iterator[dict[FileRole, ExtractedExtension]]:
+    """Unpack a queued run for analysis, and delete its files afterwards.
+
+    The caller must call complete_run before leaving. If it does not, or if
+    anything goes wrong, the run is marked as failed.
+    """
+    with closing(connect(database)) as db, db:
+        claimed = db.execute(
+            "UPDATE runs SET status = 'running' WHERE id = ? AND status = 'queued'",
+            (run_id,),
+        )
+        if claimed.rowcount != 1:
+            raise RunNotAvailable(run_id)
+
+    problem = NO_RESULT
+    try:
+        yield _unpack_run(database, upload_dir, run_id)
+    except RejectedUpload as rejection:
+        problem = rejection.message
+        raise
+    except BaseException:
+        problem = UNEXPECTED
+        raise
+    finally:
+        try:
+            _fail(database, problem, "id = ? AND status = 'running'", run_id)
+        finally:
+            delete_run_files(upload_dir, run_id)
+
+
+def _unpack_run(
+    database: Path, upload_dir: Path, run_id: str
+) -> dict[FileRole, ExtractedExtension]:
+    folder = run_folder(upload_dir, run_id)
+    with closing(connect(database)) as db:
+        rows = db.execute("SELECT * FROM uploaded_files WHERE run_id = ?", (run_id,))
+        uploads = [
+            StoredUpload(
+                role=FileRole(row["role"]),
+                original_name=row["original_name"],
+                path=upload_path(folder, FileRole(row["role"])),
+                sha256=row["sha256"],
+            )
+            for row in rows
+        ]
+    for upload in uploads:
+        recheck_hash(upload)
+    return {
+        upload.role: extract_archive(upload.path, upload.role, folder / upload.role)
+        for upload in uploads
+    }
+
+
+def complete_run(
+    database: Path, run_id: str, score: int | None = None, level: Level | None = None
+) -> None:
+    """Mark a running check as finished. Only update checks have a score."""
+    with closing(connect(database)) as db, db:
+        done = db.execute(
+            "UPDATE runs SET status = 'completed', finished_at = ?, score = ?, level = ?"
+            " WHERE id = ? AND status = 'running'",
+            (timestamp(), score, level, run_id),
+        )
+        if done.rowcount != 1:
+            raise RunNotAvailable(run_id)
+
+
+def _fail(database: Path, reason: str, condition: str, *values: str) -> None:
+    with closing(connect(database)) as db, db:
+        db.execute(
+            "UPDATE runs SET status = 'failed', finished_at = ?, error = ?"
+            f" WHERE {condition}",
+            (timestamp(), reason, *values),
+        )
+
+
+def clear_leftovers(database: Path, upload_dir: Path) -> None:
+    """On startup, end every unfinished run and delete all stored files.
+
+    Only safe while no other copy of Turncoat uses the same folder.
+    """
+    _fail(database, INTERRUPTED, "status IN ('queued', 'running')")
+    for run_id in stored_run_ids(upload_dir):
+        delete_run_files(upload_dir, run_id)
+
+
+def clear_expired(
+    database: Path, upload_dir: Path, now: datetime | None = None
+) -> None:
+    """Delete uploads that waited too long, and retry any failed deletions."""
+    oldest = (now or datetime.now(UTC)) - timedelta(seconds=config.MAX_WAITING_SECONDS)
+    # The run is ended before its files are deleted, so it can no longer start.
+    _fail(
+        database,
+        "The files were deleted because the check did not start within"
+        f" {config.MAX_WAITING_SECONDS // 60} minutes.",
+        "status = 'queued' AND created_at < ?",
+        timestamp(oldest),
+    )
+    stored = stored_run_ids(upload_dir)
+    with closing(connect(database)) as db:
+        ended = {
+            row["id"]
+            for row in db.execute(
+                "SELECT id FROM runs WHERE status IN ('completed', 'failed')"
+            )
+        }
+    # A folder without a row is an upload still arriving, so it is left alone.
+    for run_id in stored:
+        if run_id in ended:
+            delete_run_files(upload_dir, run_id)

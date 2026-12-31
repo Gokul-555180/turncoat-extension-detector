@@ -3,7 +3,7 @@
 How Turncoat's parts fit together, and the rules that keep it safe.
 
 > [!NOTE]
-> **Status: In development.** Phase 1 is built: the folders, data types, database, health endpoint and sample extensions. Everything else on this page describes the planned design. See the [roadmap](ROADMAP.md).
+> **Status: In development.** Phases 1 and 2 are built: the foundation, and safe uploads with integrity checks. Analysis, test runs, scoring and reports are planned. See the [roadmap](ROADMAP.md).
 
 [Data flow](#data-flow) ·
 [Modules](#modules) ·
@@ -48,14 +48,16 @@ flowchart TD
 
 | Package | Responsibility | Built in |
 | --- | --- | --- |
-| `api/` | HTTP endpoints. See the [API contract](API.md) | Health in Phase 1, the rest from Phase 2 |
-| `integrity/` | Safe upload, hashing, archive checks and extraction | Phase 2 |
+| `api/` | HTTP endpoints. See the [API contract](API.md) | Health and uploads built, the rest in Phase 5 |
+| `integrity/` | Safe upload, hashing, archive checks, extraction and deletion | Built |
 | `analysis/files.py` | Reads the manifest and code without running them | Phase 3 |
 | `sandbox/` | Runs an extension in a fresh Chromium profile | Phase 4 |
 | `capture/` | Records traffic with mitmproxy | Phase 4 |
 | `analysis/behaviour.py` | Compares two recordings | Phase 5 |
 | `scoring/` | Scores update checks | Phase 5 |
-| `db/` | SQLite schema and connection | Phase 1 |
+| `db/` | SQLite schema and connection | Built |
+| `runs.py` | Starts and ends a run, and always deletes its files | Built |
+| `lock.py` | Stops a second copy from using the same folder | Built |
 
 Two files are shared by all of them: `config.py` holds every port, limit and scoring value, and `models.py` holds the data types.
 
@@ -86,8 +88,8 @@ erDiagram
 | Table | Holds |
 | --- | --- |
 | `runs` | One row per check: mode, status, score and level |
-| `uploaded_files` | Each ZIP with its SHA-256 and size |
-| `observed_requests` | Every request, labelled `clean`, `old`, `new` or `single` |
+| `uploaded_files` | Each ZIP's file name and SHA-256, and the extension's name and version. No file contents |
+| `observed_requests` | A summary of each request: run (`baseline`, `old` or `new`), method, scheme, host, port, path and whether decoy data was seen |
 | `findings` | Each finding, linked to the request that proves it where there is one |
 
 The database itself refuses misleading results. A score can exist only on a completed update check, so a failed run can never be shown as Low.
@@ -98,19 +100,37 @@ Every uploaded extension is treated as hostile.
 
 ### Uploads
 
-| Threat | Planned protection |
+| Threat | Protection |
 | --- | --- |
 | File damaged on the way | SHA-256 computed in the browser and again on the server; they must match |
 | File damaged before upload | Every entry is read in full to verify its CRC |
 | Half-written file | Written to a temporary file, then renamed |
 | File changed after upload | Stored hash checked again before analysis |
 | Path traversal, symlinks, encrypted or duplicate entries | The whole archive is rejected |
-| ZIP bomb | Limits of 20 MB uploaded, 50 MB unpacked and 2000 files |
+| Names that differ only by case, or that Windows cannot store | The whole archive is rejected |
+| Data hidden before, between or after the listed files | The whole archive is rejected |
+| ZIP bomb | Limits of 20 MB for each ZIP, 50 MB unpacked and 2000 files. The real unpacked size is counted, not the size the archive claims |
 
 A damaged file is rejected with a clear message asking for a fresh copy. Turncoat never repairs a file and then analyses it, and never silently skips an entry.
 
 > [!IMPORTANT]
 > **What these checks do not prove.** A CRC catches accidental damage, not deliberate tampering: anyone who changes a file can also update its CRC. Matching SHA-256 values show that the server received the same file the browser read. They do not show that the file is genuine or came from the real developer.
+
+Extension names, versions and file names are untrusted text. Control characters are replaced and long values are shortened before they are stored, and the frontend shows them as plain text.
+
+### What is kept
+
+| Data | Kept until |
+| --- | --- |
+| Uploaded ZIPs and unpacked files | The run ends, whether it succeeds or fails |
+| Uploads waiting to be analysed | 1 hour, set by `MAX_WAITING_SECONDS` |
+| Recorded headers, bodies and query strings (planned) | The run ends |
+| Run times, file names, hashes, extension names and versions, findings and request summaries | Kept in SQLite |
+
+- **After a crash:** the next start deletes every leftover upload and marks unfinished runs as failed.
+- **If a file cannot be deleted**, for example because another program has it open, Turncoat logs it and tries again every minute.
+- **Only run folders are deleted:** those with a Turncoat run ID as their name, directly inside `instance/uploads/`. Links are never followed.
+- **Decoy data is masked** if it appears in a stored host or path (planned with traffic capture).
 
 ### Running extensions
 
@@ -131,14 +151,17 @@ In a Phase 1 experiment with a simple recording proxy, Playwright 1.66 driving C
 
 ### Local web server
 
-The backend listens only on `127.0.0.1` and rejects requests addressed to any other host name, so a website cannot reach it by pointing its own domain at your computer.
+The backend listens only on `127.0.0.1` and rejects two kinds of request:
+
+- **Wrong host:** the `Host` header must be `localhost` or `127.0.0.1` on the app's port. A website therefore cannot reach the backend by pointing its own domain at your computer.
+- **Wrong origin:** a request sent by any other website is refused, so a page you visit cannot upload files to Turncoat.
+
+The Vite development server passes API requests on under the backend's own address, and it refuses unknown host names itself.
 
 ## Open decisions
 
 | Topic | Needed by | Status |
 | --- | --- | --- |
-| Whether the 20 MB limit applies to each ZIP or to the whole upload | Phase 2 | Not decided |
-| How long uploads and recordings are kept | Phase 2 | Not decided |
 | Where an extension's "stated purpose" comes from: its manifest description or the user | Phase 3 | Not decided |
 | Whether patterns such as `https://*/*` count as access to all websites | Phase 3 | Not decided |
 | Pages visited and waiting time in each run | Phase 4 | Not decided |

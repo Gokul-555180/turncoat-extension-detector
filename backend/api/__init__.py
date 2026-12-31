@@ -4,4 +4,4 @@ from flask import Blueprint
 
 api = Blueprint("api", __name__)
 
-from backend.api import health  # noqa: E402,F401  (registers the route)
+from backend.api import health, runs  # noqa: E402,F401  (registers the routes)

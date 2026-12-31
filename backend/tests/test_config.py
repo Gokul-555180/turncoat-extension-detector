@@ -9,7 +9,8 @@ def test_ports():
         config.LOGIN_SITE_PORT,
         config.COLLECTOR_PORT,
         config.PROXY_PORT,
-    ) == (5000, 5001, 5002, 8080)
+        config.FRONTEND_PORT,
+    ) == (5000, 5001, 5002, 8080, 5173)
 
 
 def test_score_values():
@@ -24,3 +25,7 @@ def test_upload_limits():
     assert config.MAX_UPLOAD_BYTES == 20 * 1024 * 1024
     assert config.MAX_UNPACKED_BYTES == 50 * 1024 * 1024
     assert config.MAX_FILE_COUNT == 2000
+
+
+def test_waiting_uploads_are_kept_for_one_hour():
+    assert config.MAX_WAITING_SECONDS == 60 * 60

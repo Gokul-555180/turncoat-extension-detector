@@ -5,27 +5,24 @@ import pytest
 from backend.analysis.behaviour import compare_behaviour
 from backend.analysis.files import analyse_files, compare_files
 from backend.capture.recorder import TrafficRecorder
-from backend.integrity.archive import extract_archive
-from backend.integrity.uploads import recheck_hash, store_upload
+from backend.capture.summary import summarise_requests
 from backend.models import BrowserRun
 from backend.sandbox.runner import run_browser
 from backend.scoring.update_score import score_update
 
-recorder = TrafficRecorder(BrowserRun.CLEAN)
+recorder = TrafficRecorder(BrowserRun.BASELINE)
 
 
 @pytest.mark.parametrize(
     ("stub", "argument_count"),
     [
-        (store_upload, 5),
-        (recheck_hash, 1),
-        (extract_archive, 2),
         (analyse_files, 1),
         (compare_files, 2),
         (compare_behaviour, 3),
         (run_browser, 3),
         (recorder.start, 0),
         (recorder.stop, 0),
+        (summarise_requests, 2),
         (score_update, 1),
     ],
 )
