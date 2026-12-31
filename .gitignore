@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Frontend
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Turncoat's working data: database, uploads, unpacked extensions,
+# recordings and browser profiles all live under instance/
+instance/
+uploads/
+profiles/
+recordings/
+*.db
+*.db-*
+*.sqlite3
+*.zip
+*.crx
+*.mitm
+*.flow
+
+# Certificates, keys and secrets
+.mitmproxy/
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
+.env
+.env.*
+
+# Logs, editors and operating systems
+*.log
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

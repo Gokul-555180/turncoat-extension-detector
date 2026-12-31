@@ -1,0 +1,177 @@
+"""Data passed between modules.
+
+These are plain, immutable records. Modules exchange them instead of calling
+into each other, so each one can be built and tested separately.
+"""
+
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+
+
+class Mode(StrEnum):
+    UPDATE = "update"
+    FIRST_INSTALL = "first_install"
+
+
+class FileRole(StrEnum):
+    """Which upload a ZIP file is."""
+
+    OLD = "old"
+    NEW = "new"
+    SINGLE = "single"  # the only file in a first-install check
+
+
+class BrowserRun(StrEnum):
+    """Which browser session a request was recorded in."""
+
+    CLEAN = "clean"  # no extension: the first-install baseline
+    OLD = "old"
+    NEW = "new"
+    SINGLE = "single"
+
+
+class Section(StrEnum):
+    CAN_DO = "can_do"  # found by reading the files
+    DID = "did"  # seen during a browser run
+
+
+class Category(StrEnum):
+    # These four make up the update score.
+    SENSITIVE_PERMISSION = "sensitive_permission"
+    ALL_WEBSITES = "all_websites"
+    NEW_SERVER = "new_server"
+    DECOY_SENT = "decoy_sent"
+    # These are reported but never scored.
+    UNUSUAL_PERMISSION = "unusual_permission"
+    DYNAMIC_CODE = "dynamic_code"  # eval or new Function
+    OBFUSCATED_CODE = "obfuscated_code"
+    REMOTE_CODE = "remote_code"
+    HARDCODED_SERVER = "hardcoded_server"
+    DELAYED_ACTIVATION = "delayed_activation"
+
+
+class Level(StrEnum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+
+
+@dataclass(frozen=True)
+class StoredUpload:
+    """A ZIP file whose browser and server hashes matched."""
+
+    role: FileRole
+    original_name: str
+    path: Path
+    sha256: str
+    size_bytes: int
+
+
+@dataclass(frozen=True)
+class ExtractedExtension:
+    role: FileRole
+    root: Path
+    file_count: int
+    unpacked_bytes: int
+
+
+@dataclass(frozen=True)
+class Manifest:
+    name: str
+    version: str
+    description: str
+    permissions: frozenset[str]
+    optional_permissions: frozenset[str]
+    host_permissions: frozenset[str]
+    optional_host_permissions: frozenset[str]
+    content_script_matches: frozenset[str]
+
+
+@dataclass(frozen=True)
+class Finding:
+    section: Section
+    category: Category
+    title: str
+    evidence: str
+    file_path: str | None = None
+    # ObservedRequest.sequence of the request that proves this finding, and
+    # the browser run it belongs to.
+    request_sequence: int | None = None
+    browser_run: BrowserRun | None = None
+
+
+@dataclass(frozen=True)
+class FileAnalysis:
+    """Everything learned from one extension without running it."""
+
+    role: FileRole
+    manifest: Manifest
+    server_addresses: frozenset[str]
+    findings: tuple[Finding, ...]
+
+
+@dataclass(frozen=True)
+class Decoys:
+    """Fake secrets, generated for one check and recognisable if sent."""
+
+    username: str
+    password: str
+    cookie: str
+
+
+@dataclass(frozen=True)
+class ObservedRequest:
+    browser_run: BrowserRun
+    sequence: int
+    observed_at: str  # ISO 8601, UTC
+    method: str
+    url: str
+    host: str
+    port: int
+    body: bytes
+    # True when the proxy answered an outside request itself. False when the
+    # request went to one of Turncoat's own local test servers.
+    stubbed: bool
+
+
+@dataclass(frozen=True)
+class Capture:
+    """The traffic from one browser run.
+
+    `error` is set when the run did not finish. An incomplete capture must
+    never be compared or scored, because missing traffic looks harmless.
+    """
+
+    browser_run: BrowserRun
+    requests: tuple[ObservedRequest, ...]
+    error: str | None = None
+
+    @property
+    def complete(self) -> bool:
+        return self.error is None
+
+
+@dataclass(frozen=True)
+class UpdateScore:
+    total: int
+    level: Level
+    counted: tuple[Category, ...]
+
+
+@dataclass(frozen=True)
+class UpdateResult:
+    score: UpdateScore
+    findings: tuple[Finding, ...]
+
+
+@dataclass(frozen=True)
+class FirstInstallResult:
+    """Deliberately has no score.
+
+    Compared with an empty browser everything looks new, so the update score
+    would be misleading here.
+    """
+
+    can_do: tuple[Finding, ...]
+    did: tuple[Finding, ...]

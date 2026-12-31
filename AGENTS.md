@@ -4,60 +4,63 @@ Guidance for anyone, human or coding agent, working on Turncoat.
 
 ## Project goal
 
-Turncoat detects malicious browser extension updates by comparing how the old and new versions behave. It is a local web app: not hosted online, not a mobile app and not a browser extension.
+Turncoat is a local web app that checks Chrome extensions (Manifest V3 only) for risky behaviour. It is not hosted online, not a mobile app and not a browser extension. It has two modes:
+
+- **Update check:** old and new ZIP. Finds what the new version can do, and does, that the old one did not. Has a score.
+- **First-install check:** one ZIP, compared with a clean browser. Reports "what it can do" and "what it did" separately. **Never give it a score.**
 
 It should stay small, open and explainable, with evidence for every finding.
 
-**Status: In development.** No application code exists yet. Describe unbuilt features as planned, and never document results or commands that have not been tested.
+**Status: In development.** Only Phase 1 is built. Describe unbuilt features as planned, and never document results or commands that have not been tested.
 
 Read these before making changes:
 
 - [README.md](README.md): overview, scoring and limitations
 - [WORKFLOW.md](WORKFLOW.md): how each step works
 - [TECHNOLOGIES.md](TECHNOLOGIES.md): what each technology is for
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): modules, data flow, safety design and open decisions
+- [docs/API.md](docs/API.md): the API contract
+- [docs/ROADMAP.md](docs/ROADMAP.md): the seven phases and when each is done
 
-## Proposed folder structure
-
-This is a starting point and may change as the project is built.
+## Folder structure
 
 ```text
 turncoat-extension-detector/
-├── app.py                   Flask routes: /, /analyse, /report
-├── turncoat/
-│   ├── extract.py           Safe ZIP extraction and manifest checks
-│   ├── static_compare.py    Permissions, website access, server addresses
-│   ├── sandbox.py           Playwright runs in fresh Chromium profiles
-│   ├── capture.py           mitmproxy recording
-│   ├── behaviour.py         Comparison of the two recordings
-│   ├── scoring.py           Risk score and level
-│   └── report.py            Report data, evidence and advice
-├── templates/               Upload and report pages
-├── test_servers/
-│   ├── fake_login/          Fake login site, port 5001
-│   └── attacker/            Local attacker server, port 5002
-├── test_extensions/
-│   ├── notes_v1/            Harmless version
-│   └── notes_v2/            Version that sends the fake password
-├── tests/                   Automated tests
-├── .gitignore
-├── README.md
-├── WORKFLOW.md
-├── TECHNOLOGIES.md
-├── AGENTS.md
-└── CLAUDE.md
+├── backend/
+│   ├── __init__.py          App factory
+│   ├── __main__.py          Starts the server
+│   ├── config.py            Ports, limits and scoring values
+│   ├── models.py            Data types passed between modules
+│   ├── api/                 HTTP endpoints
+│   ├── integrity/           Safe upload, hashing and extraction
+│   ├── analysis/            File analysis and comparison
+│   ├── sandbox/             Playwright runs in fresh profiles
+│   ├── capture/             mitmproxy recording
+│   ├── scoring/             Update score
+│   ├── db/                  SQLite schema and connection
+│   └── tests/               Automated tests
+├── frontend/                React, TypeScript and Vite
+├── samples/                 Notes versions 1 and 2
+├── docs/                    Architecture, API and roadmap
+├── instance/                Database and uploads (created on start, not in git)
+├── requirements.txt         Pinned Python dependencies
+└── pytest.ini
 ```
+
+## Commands
+
+Run from the project folder. On Windows, use `.venv\Scripts\python` instead of `.venv/bin/python`.
+
+| Task | Command |
+| --- | --- |
+| Start the backend | `.venv/bin/python -m backend` |
+| Run the tests | `.venv/bin/python -m pytest` |
+| Start the frontend | `npm run dev` in `frontend/` |
+| Check and build the frontend | `npm run build` in `frontend/` |
 
 ## Build order
 
-Finish and check each stage before starting the next.
-
-1. **Test extensions.** Create `.gitignore` first, covering everything listed under [Safety rules](#safety-rules). Then build both versions of Notes. Version 1 uses only `storage`. Version 2 adds `cookies` and all-websites access, reads the fake password on the fake login page and sends it to the attacker server.
-2. **Static comparison.** Extract archives safely, check each `manifest.json`, and find new permissions, website access and server addresses.
-3. **Sandbox and capture.** Build the local test servers, run both versions with identical actions and record their traffic. Confirm that localhost traffic passes through mitmproxy before relying on any recording.
-4. **Scoring.** Compare the two recordings and apply the values below.
-5. **Dashboard.** Build the upload page and the report.
-
-The finished demo should rate the Notes update as High risk.
+Work on one phase at a time, in the order given in [docs/ROADMAP.md](docs/ROADMAP.md). Finish and check each phase before starting the next. The finished demo should rate the Notes update as High risk.
 
 ## Fixed values
 
@@ -67,8 +70,11 @@ Keep these the same in the code and in every document.
 | --- | ---: |
 | Flask | 5000 |
 | Fake login site | 5001 |
-| Attacker server | 5002 |
+| Collector | 5002 |
+| Frontend development server | 5173 |
 | mitmproxy | 8080 |
+
+The score is for update checks only.
 
 | Category, counted once and only if new | Points |
 | --- | ---: |
@@ -79,24 +85,29 @@ Keep these the same in the code and in every document.
 
 Levels: 0–29 Low, 30–59 Medium, 60–100 High.
 
+Upload limits: 20 MB uploaded, 50 MB unpacked, 2000 files.
+
 Never present Low as "safe". It means nothing suspicious was seen in this test.
 
 ## Code style
 
 - Write clean, readable Python. Prefer simple code over clever code.
 - Give each function one job and a descriptive name.
-- Keep scoring values and ports in one place, not scattered through the code.
+- Keep scoring values, limits and ports in `backend/config.py`, not scattered through the code.
+- Pass data between modules with the types in `backend/models.py`.
+- Unbuilt functions raise `NotImplementedError`. They never return an empty result.
 - Add comments where the reason is not obvious, not to repeat the code.
 - Show clear error messages. Do not hide failures: an incomplete test run must never appear as Low risk.
 
 ## Safety rules
 
-- Use only fake data and the project's own test extensions.
-- Keep all test traffic on localhost.
+- Use only fake data and the project's own sample extensions.
+- Keep all test traffic on localhost. The proxy must never forward a request to the internet.
 - Never run real malware or use real accounts.
 - Never commit certificates, keys, browser profiles or uploaded files.
-- Treat every uploaded archive as untrusted. Block path traversal and oversized archives.
-- Never execute extension code outside the test browser.
+- Treat every uploaded extension as hostile. Reject damaged or unsafe archives; never repair them or silently skip a file.
+- Never import or execute extension code outside the sandbox browser.
+- Show captured data as plain text, never as HTML or links.
 
 ## Ask first
 

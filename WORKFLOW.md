@@ -1,13 +1,14 @@
 # Workflow
 
-How Turncoat will take two versions of an extension and turn them into a risk report.
+How Turncoat will turn an uploaded extension into a report. The main path is an update check. [First-install checks](#first-install-check) reuse the same steps with a different baseline.
 
 > [!NOTE]
-> **Status: In development.** This document describes the planned design. Nothing here is built yet.
+> **Status: In development.** This document describes the planned design. Only the foundation is built so far. See the [roadmap](docs/ROADMAP.md).
 
 [System architecture](#system-architecture) ·
 [User journey](#user-journey) ·
 [Step by step](#step-by-step) ·
+[First-install check](#first-install-check) ·
 [Full sequence](#full-sequence) ·
 [Open decisions](#open-decisions) ·
 [Back to README](README.md)
@@ -22,7 +23,8 @@ flowchart LR
 
     subgraph app["Turncoat"]
         direction TB
-        Flask["Flask<br/>5000"] <-->|"job and result"| Analyser["Analyser"]
+        React["React<br/>frontend"] <--> Flask["Flask<br/>5000"]
+        Flask <-->|"job and result"| Analyser["Analyser"]
     end
 
     subgraph sandbox["Test environment"]
@@ -33,7 +35,7 @@ flowchart LR
 
     subgraph servers["Local test servers"]
         direction TB
-        Login["Fake login site<br/>5001"] ~~~ Attacker["Attacker server<br/>5002"]
+        Login["Fake login site<br/>5001"] ~~~ Collector["Collector<br/>5002"]
     end
 
     User <-->|"files, report"| app
@@ -44,17 +46,18 @@ flowchart LR
 
 | Component | Responsibility | Port |
 | --- | --- | ---: |
-| Flask | Upload page, starting the analysis, showing the report | 5000 |
-| Analyser | Extraction, comparison, scoring and report data | – |
+| React frontend | Upload page and report. Uses port 5173 during development | – |
+| Flask | Receives uploads, starts the analysis and returns results | 5000 |
+| Analyser | The Python packages that check, compare and score. See [Architecture](docs/ARCHITECTURE.md#modules) | – |
 | Playwright | Opens Chromium and performs the scripted actions | – |
 | Chromium | Runs one extension version at a time in a fresh profile | – |
 | mitmproxy | Records every outgoing request from the test browser | 8080 |
 | Fake login site | Gives the extension a login page to interact with | 5001 |
-| Attacker server | Plays the part of a server that receives stolen data | 5002 |
+| Collector | Plays the part of an attacker's server that receives stolen data | 5002 |
 
 ## User journey
 
-The user uploads two files and reads one report. Everything between is automatic.
+This is an update check. The user uploads two files and reads one report. Everything between is automatic.
 
 ```mermaid
 flowchart TD
@@ -68,11 +71,7 @@ flowchart TD
     Report --> Act["Follow the advice"]
 ```
 
-| Route | Purpose |
-| --- | --- |
-| `/` | Upload the two versions |
-| `/analyse` | Run the test |
-| `/report` | Show the result |
+The frontend talks to the backend through the endpoints in [docs/API.md](docs/API.md).
 
 ## Step by step
 
@@ -80,14 +79,20 @@ flowchart TD
 
 The user selects two ZIP files, the old version and the new version, and clicks **Analyse**. Both versions must use Manifest V3.
 
+The browser computes a SHA-256 hash of each file before sending it. The server computes it again, and the two must match.
+
 ### 2. Extract and check
 
-Flask saves the files and Python extracts them safely. Uploaded archives are untrusted, so extraction blocks:
+Uploaded archives are untrusted. Turncoat reads every entry to verify its CRC, and rejects the whole file if it finds:
 
+- **Damage:** an entry that fails its CRC check.
 - **Path traversal:** files that try to write outside their own folder.
-- **Oversized archives:** files that would unpack to an unreasonable size.
+- **Symlinks, encrypted entries or duplicate entries.**
+- **Oversized archives:** more than 20 MB uploaded, 50 MB unpacked or 2000 files.
 
-Each version must contain a valid `manifest.json`. If either check fails, the user sees an error and the analysis stops.
+Each version must contain a valid `manifest.json`. If any check fails, the user sees a clear error and the analysis stops. Turncoat never repairs a damaged file and never silently skips an entry.
+
+A CRC catches accidental damage, not deliberate tampering. See [Architecture](docs/ARCHITECTURE.md#uploads).
 
 ### 3. Compare the code
 
@@ -101,13 +106,13 @@ A new address found in the code is a lead, not proof. The "contacts a new server
 
 ### 4. Prepare the test environment
 
-Turncoat starts mitmproxy, the fake login website and the local attacker server. It then creates the decoy data: a fake password and a fake cookie.
+Turncoat starts mitmproxy, the fake login website and the local collector. It then creates the decoy data: a fake password and a fake cookie.
 
 Decoy data has no real value. Its only purpose is to be recognisable if an extension sends it somewhere.
 
 ### 5. Run the old version
 
-Playwright opens a fresh Chromium profile with the old version loaded. It logs in to the fake site, browses and waits. mitmproxy records every outgoing request.
+Playwright opens a fresh Chromium profile with the old version loaded. It logs in to the fake site, browses and waits. mitmproxy records every outgoing request. It passes on only requests to the local test servers. Anything meant for the internet is recorded and answered with a stub, so no data can leave.
 
 This run is the baseline: it shows what the extension did before the update.
 
@@ -154,9 +159,27 @@ The report shows:
 
 See the [sample report](README.md#sample-report) for an illustration.
 
+## First-install check
+
+There is only one ZIP and no old version, so the baseline is a clean browser.
+
+1. **Upload, extract and check** the file exactly as in steps 1 and 2.
+2. **Read the files** and flag:
+   - broad permissions, or ones that do not fit the extension's stated purpose
+   - `eval` or `new Function`
+   - heavily obfuscated code
+   - code loaded from a remote server
+   - hard-coded server addresses
+   - signs of delayed activation
+3. **Run the clean browser**, with no extension, through the scripted actions.
+4. **Repeat the same actions** with the extension loaded.
+5. **Compare** the two recordings and keep what appears only with the extension.
+
+The report shows two separate lists: **what it can do**, from the files, and **what it did**, from the test runs. There is no score. Compared with an empty browser everything looks new, so the update score would be misleading.
+
 ## Full sequence
 
-The same process, showing which component talks to which.
+The update check again, showing which component talks to which.
 
 ```mermaid
 sequenceDiagram
@@ -178,7 +201,7 @@ sequenceDiagram
     else Both files are valid
         Analyser->>Analyser: Compare code without running it
         Analyser->>mitmproxy: Start recording proxy
-        Analyser->>Servers: Start fake login site and attacker server
+        Analyser->>Servers: Start fake login site and collector
         Analyser->>Analyser: Create decoy password and cookie
 
         loop Old version, then new version
@@ -186,7 +209,8 @@ sequenceDiagram
             Playwright->>Chromium: Open fresh profile with extension
             Playwright->>Chromium: Log in, browse and wait
             Chromium->>mitmproxy: Send requests
-            mitmproxy->>Servers: Forward requests
+            mitmproxy->>mitmproxy: Record all, stub outside requests
+            mitmproxy->>Servers: Forward local requests
             Servers-->>mitmproxy: Responses
             mitmproxy-->>Chromium: Responses
             mitmproxy-->>Analyser: Recorded requests
@@ -205,11 +229,8 @@ Two conditions must be confirmed when the test environment is built. If either o
 1. **Localhost traffic passes through mitmproxy.** Browsers can bypass a proxy for local addresses, and every Turncoat test server is local.
 2. **The test browser trusts mitmproxy's certificate.** Without this, HTTPS traffic cannot be read. The certificate should be trusted only by the test browser and must never be committed.
 
+Early findings on the first condition are in [Architecture](docs/ARCHITECTURE.md#traffic).
+
 ## Open decisions
 
-| Topic | Status |
-| --- | --- |
-| Maximum archive size | Not decided |
-| Pages visited and waiting time in each run | Not decided |
-| How requests to non-local addresses are blocked | Not decided |
-| How long uploads, profiles and recordings are kept | Not decided |
+Listed in one place, in [Architecture](docs/ARCHITECTURE.md#open-decisions).

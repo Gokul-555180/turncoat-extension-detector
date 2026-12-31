@@ -7,9 +7,11 @@
 ![Status: in development](https://img.shields.io/badge/status-in_development-orange)
 ![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
 ![Flask](https://img.shields.io/badge/Flask-000000?logo=flask&logoColor=white)
+![React](https://img.shields.io/badge/React-20232A?logo=react&logoColor=61DAFB)
 ![Playwright](https://img.shields.io/badge/Playwright-2EAD33)
 
 [How it works](#how-it-works) ·
+[Setup](#setup) ·
 [Features](#features) ·
 [Sample report](#sample-report) ·
 [Roadmap](#roadmap) ·
@@ -18,20 +20,27 @@
 
 </div>
 
-Turncoat detects malicious browser extension updates by comparing how the old and new versions behave. It is a web app that runs locally on your computer and opens in your browser.
+Turncoat checks Chrome extensions for risky behaviour. It compares an update with the version before it, or checks a new extension before you install it. It is a web app that runs locally on your computer and opens in your browser.
 
 > [!NOTE]
-> **Status: In development.** Turncoat is not built yet. These documents describe the planned design. Setup instructions will be added once there is a working version to install.
+> **Status: In development.** Phase 1 of 7, the foundation, is built. **Turncoat cannot check an extension yet.** You can install it, start it and see the backend and frontend connect. Everything else here describes the planned design.
 
 ## The problem
 
 Browser extensions update automatically. A trusted extension can turn malicious overnight if its developer's account is hijacked or it is sold to someone else.
 
-The user usually approved it once and does not check it again. Turncoat is designed to answer one question: **what does the new version do that the old one did not?**
+The user usually approved it once and does not check it again. Turncoat is designed to answer: **what does the new version do that the old one did not?**
 
 ## How it works
 
-Upload the old and new versions of an extension. Turncoat will compare their code, run each one through the same actions in a fresh test browser, and report what changed.
+Turncoat will have two modes.
+
+| Mode | You upload | Compared with | Result |
+| --- | --- | --- | --- |
+| Update check | Old and new versions | The old version | A risk score with evidence |
+| First-install check | One version | A clean browser with no extension | What it can do, and what it did |
+
+An update check will compare the code of both versions, run each one through the same actions in a fresh test browser, and report what changed:
 
 ```mermaid
 flowchart LR
@@ -46,23 +55,119 @@ During each run, the test browser logs in to a fake website with a decoy passwor
 
 [WORKFLOW.md](WORKFLOW.md) explains every step in detail.
 
+## Setup
+
+You need:
+
+- [Python](https://www.python.org/downloads/) 3.12 or newer
+- [Node.js](https://nodejs.org/) 22.12 or newer (20.19 or newer in the 20 series also works)
+
+These steps have been run on Linux. The Windows and macOS versions have not been tested yet.
+
+### 1. Get the code
+
+```bash
+git clone https://github.com/gokul-555180/turncoat-extension-detector.git
+cd turncoat-extension-detector
+```
+
+### 2. Install the backend
+
+**Windows (PowerShell)**
+
+```powershell
+py -3 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+```
+
+**macOS and Linux**
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+```
+
+If this reports that no matching version of mitmproxy was found, your Python is older than 3.12. On Debian and Ubuntu you may also need the `python3-venv` package.
+
+### 3. Install the frontend
+
+```bash
+cd frontend
+npm ci
+cd ..
+```
+
+### 4. Start both parts
+
+Use two terminals, both opened in the project folder.
+
+**Terminal 1, backend**
+
+```powershell
+# Windows
+.venv\Scripts\python -m backend
+```
+
+```bash
+# macOS and Linux
+.venv/bin/python -m backend
+```
+
+**Terminal 2, frontend**
+
+```bash
+cd frontend
+npm run dev
+```
+
+Open <http://127.0.0.1:5173>. The page should show **Status: ok**. Press Ctrl+C in each terminal to stop.
+
+### 5. Run the tests
+
+```powershell
+# Windows
+.venv\Scripts\python -m pytest
+```
+
+```bash
+# macOS and Linux
+.venv/bin/python -m pytest
+```
+
+### If port 5000 is in use
+
+macOS often uses port 5000 for AirPlay. Set another port in **both** terminals before starting:
+
+```powershell
+# Windows
+$env:TURNCOAT_PORT = "5050"
+```
+
+```bash
+# macOS and Linux
+export TURNCOAT_PORT=5050
+```
+
+The test browser is not needed until Phase 4, so there is nothing else to download yet.
+
 ## Features
 
 All features are planned.
 
 | Feature | What it will do |
 | --- | --- |
-| Safe extraction | Unpack uploaded ZIP files while blocking path traversal and oversized archives |
-| Static comparison | Find newly added permissions, website access and server addresses without running the code |
-| Identical test runs | Put both versions through the same actions, each in a fresh Chromium profile |
-| Traffic recording | Record every outgoing request made during each run |
+| Upload integrity | Confirm each file arrived intact, and reject damaged or unsafe ZIP files |
+| File analysis | Find permissions, website access, server addresses and risky code without running it |
+| Identical test runs | Repeat the same actions in a fresh Chromium profile each time |
+| Traffic recording | Record every outgoing request and stop any from reaching the internet |
 | Decoy data detection | Look for the fake password and cookie in outgoing requests, as plain text and Base64 |
-| Explainable risk score | Give a score from 0 to 100, built from four fixed categories |
+| Explainable risk score | Give an update a score from 0 to 100, built from four fixed categories |
+| First-install report | List what an extension can do and what it did, without a score |
 | Evidence report | Show the address, time and data sent for suspicious requests, with advice |
 
 ### Risk score
 
-Each category counts once, and only if it is new in the new version. These are initial values and may be adjusted.
+The score applies to update checks only. Each category counts once, and only if it is new in the new version. These are initial values and may be adjusted.
 
 | Category | Points |
 | --- | ---: |
@@ -84,11 +189,14 @@ Each category counts once, and only if it is new in the new version. These are i
 | Technology | Role |
 | --- | --- |
 | Python | Core analysis |
-| Flask | Web interface |
-| Playwright | Automates the browser so both versions get identical actions |
+| Flask | Local web API |
+| React, TypeScript and Vite | Web interface |
+| SQLite | Stores runs, findings and recorded requests |
+| Playwright | Automates the browser so every run gets identical actions |
 | Chromium | Test browser, using the build bundled with Playwright |
 | mitmproxy | Records outgoing traffic |
-| JavaScript and HTML | Test extensions and the fake login page |
+| JavaScript and HTML | Sample extensions and the fake login page |
+| pytest | Automated tests |
 
 [TECHNOLOGIES.md](TECHNOLOGIES.md) explains why each one was chosen.
 
@@ -118,34 +226,37 @@ Each category counts once, and only if it is new in the new version. These are i
 
 ## Demo scenario
 
-The planned demo uses a purpose-built test extension called **Notes**.
+The planned demo uses a purpose-built sample extension called **Notes**. Both versions are in [`samples/`](samples/README.md).
 
 | | Version 1 | Version 2 |
 | --- | --- | --- |
 | Permissions | `storage` | `storage`, `cookies` |
 | Website access | None | All websites |
-| Behaviour | Harmless | Reads the fake password on the fake login page and sends it to the local attacker server |
+| Behaviour | Harmless | Reads the fake password on the fake login page and sends it to the local collector |
 
-**Expected result: High risk.** The attacker server is a second local server that is part of the test setup. Nothing leaves the computer.
+**Expected result: High risk.** The collector is a second local server that plays the part of an attacker. Nothing leaves the computer.
 
 ## Roadmap
 
-| Stage | Scope | Status |
-| --- | --- | --- |
-| 1. Test extensions | Both versions of Notes | Planned |
-| 2. Static comparison | Safe extraction, manifest checks and code comparison | Planned |
-| 3. Sandbox and capture | Local test servers, automated browser runs and traffic recording | Planned |
-| 4. Scoring | Behaviour comparison and risk score | Planned |
-| 5. Dashboard | Upload page and report | Planned |
+| Phase | Status |
+| --- | --- |
+| 1. Architecture and foundation | Complete |
+| 2. Safe upload and integrity checks | Planned |
+| 3. File analysis | Planned |
+| 4. Sandbox runs and traffic capture | Planned |
+| 5. Comparison and scoring | Planned |
+| 6. Frontend | Planned |
+| 7. Hardening and demo | Planned |
 
-Release dates: Not decided.
+[docs/ROADMAP.md](docs/ROADMAP.md) says when each phase counts as done.
 
 ## Limitations
 
 - **Delayed attacks:** code that waits for days, or for a command from its server, may be missed.
 - **Hidden data:** scrambled or encrypted data may not be detected.
 - **Limited coverage:** only the pages and actions in the test are exercised.
-- **Manifest V3 only:** both extension versions must use Manifest V3.
+- **Manifest V3 only:** older extensions are not supported.
+- **File checks are not proof of origin:** they catch damaged files, not a file that was deliberately changed before you uploaded it.
 
 ## Prior work
 
@@ -161,15 +272,19 @@ Turncoat's focus is to be small, open and explainable, with evidence for every f
 
 ## Safety
 
-- Use only fake data and the project's own test extensions.
+- Use only fake data. Development and tests use only the project's own sample extensions.
+- Run unknown real extensions only inside a virtual machine. The test browser is not a security boundary for your computer.
 - Keep all test traffic on localhost.
-- Never run real malware or use real accounts.
+- Never use real accounts or passwords.
 - Never commit certificates, keys, browser profiles or uploaded files.
 
 ## Documentation
 
 | Document | Contents |
 | --- | --- |
-| [WORKFLOW.md](WORKFLOW.md) | Each step in plain English, with architecture and sequence diagrams |
+| [WORKFLOW.md](WORKFLOW.md) | Each step in plain English, with diagrams |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Modules, data flow, database and safety design |
+| [docs/API.md](docs/API.md) | The interface between the frontend and backend |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | The seven phases and when each one is done |
 | [TECHNOLOGIES.md](TECHNOLOGIES.md) | What each technology does and why it was chosen |
-| [AGENTS.md](AGENTS.md) | Project structure, build order and rules for contributors and coding agents |
+| [AGENTS.md](AGENTS.md) | Project structure, fixed values and rules for contributors and coding agents |

@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Notes",
+  "version": "1.0.0",
+  "description": "Saves a short note in your browser.",
+  "permissions": ["storage"],
+  "action": { "default_title": "Notes", "default_popup": "popup.html" }
+}
