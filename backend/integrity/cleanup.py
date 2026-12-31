@@ -12,6 +12,7 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 RUN_ID = re.compile(r"[0-9a-f]{32}")
+BROWSER_FOLDER = re.compile(r"browser-[a-z]+")
 
 # Folders that could not be deleted yet. Kept in memory only, because startup
 # deletes every leftover anyway.
@@ -41,6 +42,21 @@ def delete_run_files(upload_dir: Path, run_id: str) -> bool:
         return False
     _undeleted.discard(folder)
     return True
+
+
+def delete_browser_files(folder: Path) -> None:
+    """Delete one browser's profile and recording, inside a run's folder.
+
+    If this fails, the files still go when the run's own folder is deleted.
+    """
+    if not RUN_ID.fullmatch(folder.parent.name) or not BROWSER_FOLDER.fullmatch(
+        folder.name
+    ):
+        raise ValueError(f"Not a browser folder: {folder}")
+    try:
+        shutil.rmtree(folder)
+    except OSError as error:
+        log.error("Could not delete %s yet: %s", folder, error)
 
 
 def retry_failed_deletions(upload_dir: Path) -> None:

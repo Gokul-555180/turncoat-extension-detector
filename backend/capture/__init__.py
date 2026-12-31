@@ -1,1 +1,1 @@
-"""Traffic recording with mitmproxy. Built in Phase 4."""
+"""Records what the sandbox browser sends, and reduces it to a summary."""

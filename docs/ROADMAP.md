@@ -7,7 +7,7 @@ Seven phases, built in order. Each one is finished and checked before the next b
 | 1. Architecture and foundation | Folders, data types, database, health endpoint, samples | Complete |
 | 2. Safe upload and integrity checks | Hashing, archive checks, safe extraction, deletion | Complete |
 | 3. File analysis | Manifest and code for both modes, background worker, `GET /api/runs/{id}` | Complete |
-| 4. Sandbox runs and traffic capture | Chromium, mitmproxy, local test servers | Planned |
+| 4. Sandbox runs and traffic capture | Chromium, mitmproxy, local test servers, on Linux | Complete |
 | 5. Comparison and scoring | Behaviour, first-install results, score, history | Planned |
 | 6. Frontend | Upload, progress, report and history pages | Planned |
 | 7. Hardening and demo | End-to-end tests, documentation, demo | Planned |
@@ -22,4 +22,4 @@ Release dates: Not decided.
 4. **Sandbox runs and traffic capture.** Tests prove that localhost requests from both a content script and a service worker are captured, that outside requests are stubbed and recorded, and that profiles are deleted even when a run fails.
 5. **Comparison and scoring.** The Notes update scores 100 (High) with evidence, comparing Notes 1 with itself scores 0, a first-install check returns its two lists without a score, and past runs can be read back.
 6. **Frontend.** Both modes can be completed in the browser, from upload to report, and errors are shown clearly.
-7. **Hardening and demo.** End-to-end tests pass for both modes, and the documented setup and demo have been followed from a fresh clone on Windows, macOS and Linux.
+7. **Hardening and demo.** End-to-end tests pass for both modes, and the documented setup and demo have been followed from a fresh clone: with extensions running on Linux and on Windows with WSL2, and with file checks only on Windows and macOS.

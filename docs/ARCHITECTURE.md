@@ -3,7 +3,7 @@
 How Turncoat's parts fit together, and the rules that keep it safe.
 
 > [!NOTE]
-> **Status: In development.** Phases 1 to 3 are built: the foundation, safe uploads with integrity checks, and file analysis. Test runs, scoring and reports are planned. See the [roadmap](ROADMAP.md).
+> **Status: In development.** Phases 1 to 4 are built: the foundation, safe uploads with integrity checks, file analysis, and sandbox runs with traffic capture on Linux. Comparing behaviour, scoring and reports are planned. See the [roadmap](ROADMAP.md).
 
 [Data flow](#data-flow) ·
 [Modules](#modules) ·
@@ -27,7 +27,7 @@ A first-install check has no score on purpose. Compared with an empty browser ev
 
 ## Data flow
 
-This is the planned flow. Today an upload goes through `integrity` and is queued. The worker then unpacks it, runs `analysis/files.py` and saves the findings, and the check ends as "files only". The `sandbox`, `capture`, behaviour and scoring parts do not exist yet.
+This is the planned flow. Today an upload goes through `integrity` and is queued. The worker then unpacks it, runs `analysis/files.py`, runs the extension with `sandbox` and `capture`, and saves the findings and a summary of each request. The check ends as "files only", because the behaviour and scoring parts do not exist yet.
 
 Names such as `Capture` and `Finding` are the data types passed between modules, defined in [`backend/models.py`](../backend/models.py).
 
@@ -58,13 +58,20 @@ flowchart TD
 | `analysis/websites.py` | The one rule for what counts as all websites | Built |
 | `analysis/purpose.py` | Compares sensitive access with the name and description | Built |
 | `analysis/code_checks.py` | Looks for risky patterns in the code, as text | Built |
-| `sandbox/` | Runs an extension in a fresh Chromium profile | Phase 4 |
-| `capture/` | Records traffic with mitmproxy | Phase 4 |
+| `sandbox/machine.py` | Finds out whether this computer can run extensions, and refuses if not | Built |
+| `sandbox/runner.py` | Starts each run, ends it when it takes too long, and deletes its files | Built |
+| `sandbox/wall.py` | The program inside the private network: starts everything for one run | Built |
+| `sandbox/network.py` | Sets up the network without a way out, and watches what avoids the proxy | Built |
+| `sandbox/browser.py` | Starts Chromium with its own sandbox on, and does the scripted actions | Built |
+| `sandbox/sites.py` | The fake login site and the collector | Built |
+| `capture/recorder.py` | Records traffic with mitmproxy, and answers outside requests | Built |
+| `capture/summary.py` | Reduces requests to what may be stored, and masks decoy data | Built |
+| `capture/monitoring.py` | Findings about traffic that could not be fully recorded | Built |
 | `analysis/behaviour.py` | Compares two recordings | Phase 5 |
 | `scoring/` | Scores update checks | Phase 5 |
 | `db/` | SQLite schema and connection | Built |
 | `runs.py` | Starts and ends a run, and always deletes its files | Built |
-| `worker.py` | Runs queued checks in the background, one at a time | Built. Reads files only so far |
+| `worker.py` | Runs queued checks in the background, one at a time | Built. Does not compare behaviour yet |
 | `lock.py` | Stops a second copy from using the same folder | Built |
 
 Two files are shared by all of them: `config.py` holds every port, limit and scoring value, and `models.py` holds the data types.
@@ -78,8 +85,11 @@ Functions that are not built yet raise `NotImplementedError`. They never return 
 | Flask | 5000 |
 | Fake login site | 5001 |
 | Collector | 5002 |
+| WebSocket answerer | 5003 |
 | Frontend development server | 5173 |
 | mitmproxy | 8080 |
+
+Ports 5001, 5002, 5003 and 8080 are used only inside the sandbox's private network. They are not open on the computer itself.
 
 ## Database
 
@@ -95,20 +105,21 @@ erDiagram
 
 | Table | Holds |
 | --- | --- |
-| `runs` | One row per check: mode, status, scope, score and level |
+| `runs` | One row per check: mode, status, scope, notice, score and level |
 | `uploaded_files` | Each ZIP's file name and SHA-256, and the extension's name and version. No file contents |
 | `observed_requests` | A summary of each request: run (`baseline`, `old` or `new`), method, scheme, host, port, path and whether decoy data was seen |
 | `findings` | Each finding, linked to the request that proves it where there is one |
 
 The database itself refuses misleading results:
 
-- A completed check must say how much was done: `files_only` or `full`. No other check has a scope.
-- A score can exist only on a `full` update check, so a failed or files-only check can never be shown as Low.
+- A completed check must say how much was done: `files_only`, `incomplete` or `full`. No other check has a scope.
+- An `incomplete` check must have a notice that says why.
+- A score can exist only on a `full` update check, so a failed, files-only or incomplete check can never be shown as Low.
 - An update check cannot be marked `full` without a score.
 - A failed run must have an error message, and no other run may have one.
 - A stored path cannot contain a query string or fragment.
 
-**Version:** the schema is version 3, stored in SQLite's `user_version`. A version 2 database is upgraded when the backend starts and keeps its data. An empty Phase 1 database is upgraded too. One that holds data, or has any other version, is left alone: the backend stops and asks you to move the file. Raise the version whenever the schema changes.
+**Version:** the schema is version 4, stored in SQLite's `user_version`. A version 2 or 3 database is upgraded when the backend starts and keeps its data. An empty Phase 1 database is upgraded too. One that holds data, or has any other version, is left alone: the backend stops and asks you to move the file. Raise the version whenever the schema changes.
 
 ## Safety design
 
@@ -141,13 +152,13 @@ Extension names, versions and file names are untrusted text. Control characters 
 | --- | --- |
 | Uploaded ZIPs and unpacked files | The run ends, whether it succeeds or fails |
 | Uploads waiting to be analysed | 1 hour, set by `MAX_WAITING_SECONDS` |
-| Recorded headers, bodies and query strings (planned) | The run ends |
+| Browser profiles, the certificate of each run, and recorded headers, bodies and query strings | The run ends, however it ends |
 | Run times, file names, hashes, extension names and versions, findings and request summaries | Kept in SQLite |
 
 - **After a crash:** the next start deletes every leftover upload and marks unfinished runs as failed.
 - **If a file cannot be deleted**, for example because another program has it open, Turncoat logs it. They are tried again every minute, including the files of a rejected upload.
 - **Only run folders are deleted:** those with a Turncoat run ID as their name, directly inside `instance/uploads/`. Links are never followed.
-- **Decoy data is masked** if it appears in a stored host or path (planned with traffic capture).
+- **Decoy data is masked** if it appears in a stored host or path.
 
 ### Reading extension files
 
@@ -162,19 +173,52 @@ Extension names, versions and file names are untrusted text. Control characters 
 ### Running extensions
 
 - Extension code runs only inside the sandbox browser. The backend reads it as text and never imports or executes it.
-- Extensions load only in a Playwright persistent context, using `channel="chromium"`, `--load-extension` and `--disable-extensions-except`.
+- Extensions load only in a Playwright persistent context, using `--load-extension` and `--disable-extensions-except`. A run in which Chromium did not accept the extension fails.
 - Each run gets a fresh profile, which is deleted afterwards.
-- The decoy password and cookie are fake and have no real value.
+- The decoy username, password and cookie are fake, new for each check, and the same for both runs of a check.
+- Both runs of a check do the same steps and wait 30 seconds.
+- A run that crashes, does not start or takes longer than 2 minutes makes the check fail. So does one that records more than 5000 requests or 50 MB, because dropping the rest would let an extension hide a request behind a flood.
+- If this computer cannot build the private network, no extension is started. The check ends as "files only" with a notice that says what is missing.
+
+**Chromium's own sandbox must be on.** Three separate checks make sure of it:
+
+1. Chromium is started by a small script that refuses every option that turns the sandbox off.
+2. Before the extension is started, Chromium runs once without it, and its processes are checked.
+3. The processes are checked again at the start and the end of the run. Every process that shows a page must be limited by a system call filter.
+
+If any of them fails, the check fails.
 
 > [!WARNING]
-> **The sandbox browser is not a security boundary for your computer.** It isolates one test from another. It is not designed to contain an extension that exploits a flaw in the browser. Run unknown real extensions only inside a virtual machine that holds nothing you care about.
+> **The sandbox browser is not a security boundary for your computer.** It isolates one test from another. It is not designed to contain an extension that exploits a flaw in the browser. An extension may also be able to read files that your user account can read, although it has no way to send them anywhere. Run unknown real extensions only inside a virtual machine that holds nothing you care about.
 
 ### Traffic
 
-- **No request reaches the internet.** During a run the proxy connects only to Turncoat's local test servers. It records every other request and answers it with a stub.
-- **Localhost must go through the proxy.** Chromium normally skips the proxy for local addresses. If that happened here, a stolen password sent to `localhost:5002` would be missed.
+- **No request reaches the internet.** The browser, the proxy and the test servers of a run share a private Linux network that has no connection to the outside. This holds even if an extension turns the proxy off.
+- **The proxy never forwards.** It connects only to Turncoat's local test servers. It records every other request and answers it itself with an empty reply.
+- **Localhost must go through the proxy.** Chromium normally skips the proxy for local addresses. If that happened here, a stolen password sent to `localhost:5002` would be missed. Turncoat sets the `<-loopback>` proxy rule to prevent it.
+- **Traffic that avoids the proxy is watched for.** Two kinds of traffic can still go unreported, see [below](#what-cannot-be-recorded). The private network leads to a dead end that Turncoat watches, and the test servers notice requests that did not come through the proxy. At the end of a run, Turncoat sends two requests of its own to prove that recording still works.
+- **An extension that avoids the proxy makes the check `incomplete`**, never clean. What was recorded is kept, and a high-risk finding says what happened.
+- **HTTPS is readable.** Each run makes its own certificate, which only its own browser accepts. Nothing is installed on the computer.
 
-In a Phase 1 experiment with a simple recording proxy, a preinstalled Playwright 1.66 driving Chromium 159 did send localhost requests through it, from both a content script and a service worker. With Playwright's own localhost handling switched off, those requests bypassed the proxy. That is a different version from the one pinned in `requirements.txt`, so the result must be confirmed again. Phase 4 must therefore set the `<-loopback>` proxy rule explicitly and prove it with an automated test using mitmproxy.
+Automated tests prove this with the pinned Playwright, for page requests, content scripts, service workers and WebSockets. They pass on Linux with Chromium 153, which belongs to that Playwright version, and with Chromium 159.
+
+#### What cannot be recorded
+
+| Traffic | What happens |
+| --- | --- |
+| WebRTC | Blocked. The server and port are reported, the contents are unknown |
+| WebRTC through a relay server over TCP | Blocked. Only the contact is stored, as a `CONNECT` request, and no finding is made |
+| WebTransport | Blocked, but it leaves no trace, so it is not reported |
+| WebSocket messages from the server | There are none. Outside WebSockets are accepted, but never get a reply |
+| Traffic of an extension that turned the proxy off | Blocked. The contact is reported, the contents may be missing |
+| Decoy data that was compressed, encrypted or changed | Recorded, but not recognised. Plain text, `%` codes and Base64 are |
+
+Two more things to know when reading results:
+
+- Chromium makes requests of its own, for example to `accounts.google.com`. They are recorded and blocked like all others, and vary from run to run.
+- Code that waits for a real answer from a server gets an empty one, so it may do nothing.
+
+Not tested: Windows with WSL2, computers with IPv6, and Ubuntu's AppArmor restriction on private networks.
 
 ### Local web server
 
@@ -211,12 +255,21 @@ Agreed with the project owner. Do not change these without asking.
 | Checks before scoring exists | Can complete with no score and no level, marked "files only". Never shown as 0 or Low | 3 |
 | Many findings | Limited separately for each type | 3 |
 | `GET /api/runs/{id}` | Built in Phase 3 instead of Phase 5, so results can be read | 3 |
-
-Decisions about recorded traffic apply from Phase 4, when recording is built. The database and data types already follow them.
+| Pages in each run | A login form, a profile page with fake personal data, and a second page. Old and new versions get the same steps | 4 |
+| Waiting time in each run | 30 seconds | 4 |
+| Framework for the local test servers | Flask | 4 |
+| Outside requests | Recorded and answered locally. Never forwarded | 4 |
+| A run that crashes or times out | The check is marked failed, never "no traffic" | 4 |
+| Where extensions can be run | Linux, and Windows with WSL2 as the demo target. Windows and macOS alone get file checks only, with a clear message | 4 |
+| Linux that blocks private networks | File results only, with setup instructions. Never run without protection | 4 |
+| An extension that turns the proxy off | The check is incomplete, never clean. Everything recorded is kept, and "tried to turn off monitoring" is a high-risk finding | 4 |
+| WebRTC | Blocked. The attempt is reported as contact that Turncoat cannot read | 4 |
+| Chromium's own sandbox | Must be on. Otherwise Turncoat refuses to run, and a test checks this | 4 |
+| pyroute2 0.9.8 | Added as a dependency on Linux only | 4 |
 
 ## Open decisions
 
 | Topic | Needed by | Status |
 | --- | --- | --- |
-| Pages visited and waiting time in each run | Phase 4 | Not decided |
-| Framework for the local test servers | Phase 4 | Not decided |
+| How to tell Chromium's own requests from the extension's, so that they never count as "contacts a new server" | Phase 5 | Not decided |
+| Whether an update check that is `incomplete` gets advice or a level of its own | Phase 5 | Not decided |

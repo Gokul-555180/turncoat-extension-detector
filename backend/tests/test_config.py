@@ -10,7 +10,13 @@ def test_ports():
         config.COLLECTOR_PORT,
         config.PROXY_PORT,
         config.FRONTEND_PORT,
-    ) == (5000, 5001, 5002, 8080, 5173)
+        config.WEBSOCKET_SINK_PORT,
+    ) == (5000, 5001, 5002, 8080, 5173, 5003)
+
+
+def test_browser_runs_wait_30_seconds():
+    assert config.SANDBOX_WAIT_SECONDS == 30
+    assert config.SANDBOX_TIMEOUT_SECONDS > 2 * config.SANDBOX_WAIT_SECONDS
 
 
 def test_score_values():

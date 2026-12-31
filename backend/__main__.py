@@ -12,6 +12,7 @@ from pathlib import Path
 from backend import config, create_app
 from backend.lock import AlreadyRunning, lock_instance
 from backend.runs import clear_expired, clear_leftovers
+from backend.sandbox.machine import find_problems
 from backend.worker import Worker
 
 log = logging.getLogger(__name__)
@@ -40,6 +41,16 @@ def read_port() -> int:
     return int(value)
 
 
+def warn_if_not_ready() -> None:
+    """Say early that extensions cannot be run, not only in the first result."""
+    if problems := find_problems():
+        log.warning(
+            "Extensions cannot be run on this computer, so only files will be checked."
+            " %s",
+            " ".join(problems),
+        )
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     port = read_port()
@@ -56,6 +67,7 @@ def main() -> None:
         worker = Worker(*folders)
         app.config["ON_RUN_QUEUED"] = worker.wake
         threading.Thread(target=worker.run_forever, daemon=True).start()
+        threading.Thread(target=warn_if_not_ready, daemon=True).start()
         app.run(host=config.HOST, port=port)
 
 

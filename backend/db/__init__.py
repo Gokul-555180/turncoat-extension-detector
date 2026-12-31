@@ -5,7 +5,10 @@ from contextlib import closing
 from pathlib import Path
 
 SCHEMA = Path(__file__).with_name("schema.sql")
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
+
+# Versions that can be upgraded, and where each one kept the scope.
+OLD_SCOPE = {2: "CASE status WHEN 'completed' THEN 'full' END", 3: "scope"}
 
 
 def connect(database: Path) -> sqlite3.Connection:
@@ -23,8 +26,8 @@ def init_db(database: Path) -> None:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
         if version == 0:
             _drop_phase_1_tables(connection, database)
-        elif version == 2:
-            _upgrade_from_version_2(connection)
+        elif version in OLD_SCOPE:
+            _upgrade(connection, version)
         elif version != SCHEMA_VERSION:
             raise RuntimeError(
                 f"{database} was made by a different version of Turncoat."
@@ -34,11 +37,11 @@ def init_db(database: Path) -> None:
         connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
-def _upgrade_from_version_2(connection: sqlite3.Connection) -> None:
-    """Rebuild the runs table with its new column and rules, keeping its rows.
+def _upgrade(connection: sqlite3.Connection, version: int) -> None:
+    """Rebuild the runs table with its new columns and rules, keeping its rows.
 
     SQLite cannot change the rules of an existing table. Everything happens in
-    one transaction, so an interrupted upgrade leaves version 2 untouched.
+    one transaction, so an interrupted upgrade leaves the old version untouched.
     """
     # Without these two settings, renaming and dropping the old table would
     # change or delete the rows in the tables that refer to it.
@@ -46,14 +49,14 @@ def _upgrade_from_version_2(connection: sqlite3.Connection) -> None:
     connection.execute("PRAGMA legacy_alter_table = ON")
     connection.executescript(
         "BEGIN IMMEDIATE;"
-        "ALTER TABLE runs RENAME TO runs_version_2;"
+        "ALTER TABLE runs RENAME TO runs_before;"
         f"{SCHEMA.read_text(encoding='utf-8')}"
         "INSERT INTO runs (id, mode, status, created_at, finished_at, error,"
         " score, level, scope)"
         " SELECT id, mode, status, created_at, finished_at, error, score, level,"
-        " CASE status WHEN 'completed' THEN 'full' END"
-        " FROM runs_version_2 ORDER BY rowid;"
-        "DROP TABLE runs_version_2;"
+        f" {OLD_SCOPE[version]}"
+        " FROM runs_before ORDER BY rowid;"
+        "DROP TABLE runs_before;"
         f"PRAGMA user_version = {SCHEMA_VERSION};"
         "COMMIT;"
     )

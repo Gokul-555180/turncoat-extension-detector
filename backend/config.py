@@ -11,11 +11,14 @@ INSTANCE_DIR = PROJECT_ROOT / "instance"
 
 # Turncoat is a local tool, so it never listens on other network interfaces.
 HOST = "127.0.0.1"
+LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 BACKEND_PORT = 5000
 LOGIN_SITE_PORT = 5001
 COLLECTOR_PORT = 5002
 PROXY_PORT = 8080
 FRONTEND_PORT = 5173
+# Answers WebSockets that an extension opens. Only exists inside the sandbox.
+WEBSOCKET_SINK_PORT = 5003
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # for each ZIP
 MAX_UNPACKED_BYTES = 50 * 1024 * 1024
@@ -41,6 +44,16 @@ LONG_DELAY_MS = 60 * 60 * 1000
 SENSITIVE_PERMISSIONS = frozenset(
     {"cookies", "webRequest", "scripting", "tabs", "history", "clipboardRead"}
 )
+
+# Browser runs. An update check has two, so it takes a little over a minute.
+SANDBOX_WAIT_SECONDS = 30
+SANDBOX_TIMEOUT_SECONDS = 120  # for one run, start to finish
+SANDBOX_CHECK_TIMEOUT_SECONDS = 20
+PAGE_TIMEOUT_SECONDS = 15
+# A run that records more than this fails. Dropping the rest silently would
+# let an extension hide a request behind a flood.
+MAX_RECORDED_REQUESTS = 5000
+MAX_RECORDED_BYTES = 50 * 1024 * 1024
 
 # Update-check score only. First-install checks have no score.
 POINTS_SENSITIVE_PERMISSION = 15

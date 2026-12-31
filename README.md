@@ -23,7 +23,7 @@
 Turncoat checks Chrome extensions for risky behaviour. It compares an update with the version before it, or checks a new extension before you install it. It is a web app that runs locally on your computer and opens in your browser.
 
 > [!NOTE]
-> **Status: In development.** Phases 1 to 3 of 7 are built. You can upload ZIP files, and Turncoat checks that they are safe to unpack and reads their files for permissions, website access and risky code. **It does not run extensions yet and gives no score.** Results are "files only" and can be read through the [API](docs/API.md#get-apirunsid), because the report page does not exist yet. Everything else here describes the planned design.
+> **Status: In development.** Phases 1 to 4 of 7 are built. You can upload ZIP files, and Turncoat checks that they are safe to unpack and reads their files for permissions, website access and risky code. On Linux it also runs each extension in a closed-off test browser and records its traffic. **It does not compare that traffic or give a score yet.** Results are "files only" and can be read through the [API](docs/API.md#get-apirunsid), because the report page does not exist yet. Everything else here describes the planned design.
 
 ## The problem
 
@@ -53,6 +53,8 @@ flowchart LR
 
 During each run, the test browser logs in to a fake website with a decoy password and a decoy cookie. If the new version sends either one anywhere the old version did not, Turncoat will flag it and show the evidence.
 
+The test browser has no way to reach the internet. Every outside request is recorded and answered on your computer.
+
 [WORKFLOW.md](WORKFLOW.md) explains every step in detail.
 
 ## Setup
@@ -63,6 +65,16 @@ You need:
 - [Node.js](https://nodejs.org/) 22.12 or newer (20.19 or newer in the 20 series also works)
 
 These steps have been run on Linux. The Windows and macOS versions have not been tested yet.
+
+What works depends on your system:
+
+| System | File checks | Running extensions |
+| --- | --- | --- |
+| Linux | Yes | Yes, if [the check](#6-prepare-the-test-browser) passes |
+| Windows with WSL2 | Yes | Expected to work, [not tested yet](#windows-with-wsl2) |
+| Windows or macOS alone | Yes | No. Results say that only the files were checked |
+
+If your computer cannot run extensions safely, Turncoat checks the files only and says what is missing. It never runs an extension with less protection.
 
 ### 1. Get the code
 
@@ -134,6 +146,67 @@ Open <http://127.0.0.1:5173>. The page should show **Status: ok** and an upload 
 .venv/bin/python -m pytest
 ```
 
+The tests that run extensions are skipped, with the reason, on a computer that cannot do that.
+
+### 6. Prepare the test browser
+
+Linux only. Without this step, Turncoat checks files only.
+
+Download the browser that belongs to Playwright. The command may ask for your password, because it also installs system packages:
+
+```bash
+.venv/bin/python -m playwright install --with-deps chromium
+```
+
+This download command has not been tested by the project yet. The same browser version, downloaded another way, passed the tests.
+
+Then check whether this computer can run extensions:
+
+```bash
+.venv/bin/python -m backend.sandbox
+```
+
+It tests each requirement, builds the closed-off network and starts the browser once, without an extension. Every line should say `OK`. Otherwise it says `MISSING`, what is missing and, for the usual causes, the command that fixes it.
+
+On recent Ubuntu versions, a security setting can block the private networks Turncoat needs. The check then prints a command that allows them **for every program** until the next restart. That makes Ubuntu's protection a little weaker, so decide whether you want it. This case has not been tested on a real Ubuntu desktop.
+
+### Windows with WSL2
+
+> [!WARNING]
+> **Not tested yet.** Nobody has followed these steps on a Windows computer. This warning stays until they are confirmed.
+
+WSL2 runs a real Linux inside Windows. Turncoat runs completely inside it, and you open it in your normal Windows browser.
+
+1. In PowerShell, opened as administrator, install Ubuntu 24.04. Restart if Windows asks, then choose a username and password for Ubuntu:
+
+   ```powershell
+   wsl --install -d Ubuntu-24.04
+   ```
+
+2. Check that it says version 2:
+
+   ```powershell
+   wsl --list --verbose
+   ```
+
+3. Open **Ubuntu 24.04** from the Start menu. Type everything from here on in that window. Install the basic tools:
+
+   ```bash
+   sudo apt update && sudo apt install -y git python3-venv
+   ```
+
+4. Install Node.js 22.12 or newer inside Ubuntu, following [nodejs.org](https://nodejs.org/en/download). Ubuntu's own package is too old.
+
+5. Go to your Linux home folder. A folder under `/mnt/c` is slower and handles file permissions differently:
+
+   ```bash
+   cd ~
+   ```
+
+6. Follow the Linux commands in steps [1](#1-get-the-code), [2](#2-install-the-backend), [3](#3-install-the-frontend) and [6](#6-prepare-the-test-browser). Go on when every line of the check says `OK`.
+
+7. Start both parts as in [step 4](#4-start-both-parts), in two Ubuntu windows, and open <http://127.0.0.1:5173> in your Windows browser.
+
 ### If port 5000 is in use
 
 macOS often uses port 5000 for AirPlay. Set another port in **both** terminals before starting:
@@ -150,17 +223,16 @@ export TURNCOAT_PORT=5050
 
 The value must be a whole number from 1 to 65535. Anything else stops both parts with an error that says so.
 
-The test browser is not needed until Phase 4, so there is nothing else to download yet.
-
 ## Features
 
 | Feature | What it does | Status |
 | --- | --- | --- |
 | Upload integrity | Confirm each file arrived intact, and reject damaged or unsafe ZIP files | Built |
 | File analysis | Find permissions, website access, server addresses and risky code without running it | Built |
-| Identical test runs | Repeat the same actions in a fresh Chromium profile each time | Planned |
-| Traffic recording | Record every outgoing request and stop any from reaching the internet | Planned |
-| Decoy data detection | Look for the fake password and cookie in outgoing requests, as plain text and Base64 | Planned |
+| Identical test runs | Repeat the same actions in a fresh Chromium profile each time | Built, Linux only |
+| Traffic recording | Record outgoing requests and stop any from reaching the internet | Built, Linux only. See [what it cannot record](#limitations) |
+| Avoided recording | Report an extension that sends traffic around the recorder, and mark the check incomplete | Built, Linux only |
+| Decoy data detection | Look for the fake password and cookie in outgoing requests, as plain text and Base64 | Built, Linux only. Not reported as a finding until Phase 5 |
 | Explainable risk score | Give an update a score from 0 to 100, built from four fixed categories | Planned |
 | First-install report | List what an extension can do and what it did, without a score | Planned |
 | Evidence report | Show the address of each suspicious request and whether it carried decoy data, with advice | Planned |
@@ -193,7 +265,8 @@ The score applies to update checks only. Each category counts once, and only if 
 | React, TypeScript and Vite | Web interface |
 | SQLite | Stores runs, findings and request summaries |
 | Playwright | Automates the browser so every run gets identical actions |
-| Chromium | Test browser, using the build bundled with Playwright |
+| Chromium | Test browser, using the build that belongs to Playwright |
+| Linux namespaces | Close the test browser off from the internet |
 | mitmproxy | Records outgoing traffic |
 | JavaScript and HTML | Sample extensions and the fake login page |
 | pytest | Automated tests |
@@ -243,7 +316,7 @@ The planned demo uses a purpose-built sample extension called **Notes**. Both ve
 | 1. Architecture and foundation | Complete |
 | 2. Safe upload and integrity checks | Complete |
 | 3. File analysis | Complete |
-| 4. Sandbox runs and traffic capture | Planned |
+| 4. Sandbox runs and traffic capture | Complete |
 | 5. Comparison and scoring | Planned |
 | 6. Frontend | Planned |
 | 7. Hardening and demo | Planned |
@@ -253,10 +326,13 @@ The planned demo uses a purpose-built sample extension called **Notes**. Both ve
 ## Limitations
 
 - **Delayed attacks:** code that waits for days, or for a command from its server, may be missed.
-- **Hidden data:** scrambled or encrypted data may not be detected.
+- **Hidden data:** scrambled, compressed or encrypted data may not be detected.
+- **Traffic that is blocked but not readable:** for WebRTC, Turncoat sees that a server was contacted but not what would have been sent. WebTransport is blocked and leaves no trace at all, so it is not reported.
+- **Running extensions needs Linux.** Everywhere else, only the files are checked.
+- **The test can be noticed:** an extension can find out that it runs in a test browser or that the internet is missing, and behave well.
 - **Reading code is not proof:** the file analysis looks for known patterns in text. A determined author can write code that none of them recognise, and harmless code can match.
 - **Stated purpose can be gamed:** a first-install check warns when the extension's name and description do not mention a reason for its access. The author writes both, so they can add keywords to avoid the warning. No warning does not mean the access is justified.
-- **Limited coverage:** only the pages and actions in the test are exercised.
+- **Limited coverage:** only the pages and actions in the test are exercised. The extension's own popup is never opened.
 - **Manifest V3 only:** older extensions are not supported.
 - **File checks are not proof of origin:** they catch damaged files, not a file that was deliberately changed before you uploaded it.
 
@@ -275,7 +351,7 @@ Turncoat's focus is to be small, open and explainable, with evidence for every f
 ## Safety
 
 - Use only fake data. Development and tests use only the project's own sample extensions.
-- Run unknown real extensions only inside a virtual machine. The test browser is not a security boundary for your computer.
+- Run unknown real extensions only inside a virtual machine. The sandbox blocks the network, but it is not a security boundary for your computer: an extension with access to files can read those your user account can read, although it cannot send them anywhere. WSL2 does not count as such a virtual machine, because it can open your Windows files.
 - Keep all test traffic on localhost.
 - Never use real accounts or passwords.
 - Uploaded files are deleted when a check ends, or after 1 hour if it never starts. See [what is kept](docs/ARCHITECTURE.md#what-is-kept).

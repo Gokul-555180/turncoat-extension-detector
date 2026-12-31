@@ -38,7 +38,8 @@ class Section(StrEnum):
 class Scope(StrEnum):
     """How much of a completed check was done."""
 
-    FILES_ONLY = "files_only"  # the extension was never run, so no score exists
+    FILES_ONLY = "files_only"  # only the files were compared, so no score exists
+    INCOMPLETE = "incomplete"  # it was run, but some traffic escaped recording
     FULL = "full"
 
 
@@ -58,6 +59,8 @@ class Category(StrEnum):
     REMOTE_CODE = "remote_code"
     HARDCODED_SERVER = "hardcoded_server"
     DELAYED_ACTIVATION = "delayed_activation"
+    MONITORING_DISABLED = "monitoring_disabled"  # avoided Turncoat's recorder
+    UNSEEN_CONTACT = "unseen_contact"  # the contents could not be recorded
 
 
 class Level(StrEnum):
@@ -164,6 +167,7 @@ class ObservedRequest:
     # True when the proxy answered an outside request itself. False when the
     # request went to one of Turncoat's own local test servers.
     stubbed: bool
+    headers: str = ""  # "name: value" lines
 
 
 @dataclass(frozen=True)
@@ -171,6 +175,7 @@ class RequestSummary:
     """The only part of a request that is stored after a check ends."""
 
     browser_run: BrowserRun
+    sequence: int
     method: str
     scheme: str
     host: str  # decoy data masked
@@ -185,15 +190,26 @@ class Capture:
 
     `error` is set when the run did not finish. An incomplete capture must
     never be compared or scored, because missing traffic looks harmless.
+    The same goes for one with `bypasses`: signs that the extension sent
+    traffic around the recorder.
     """
 
     browser_run: BrowserRun
     requests: tuple[ObservedRequest, ...]
     error: str | None = None
+    bypasses: tuple[str, ...] = ()
 
     @property
     def complete(self) -> bool:
-        return self.error is None
+        return self.error is None and not self.bypasses
+
+
+@dataclass(frozen=True)
+class BrowserRuns:
+    """Every browser run of one check, in the order they were done."""
+
+    decoys: Decoys
+    captures: tuple[Capture, ...]
 
 
 @dataclass(frozen=True)

@@ -12,7 +12,7 @@ Base address: `http://127.0.0.1:5000`. All responses are JSON, including errors.
 | GET | `/api/health` | Check that the backend is running | Built |
 | POST | `/api/runs` | Upload files and queue a check | Built |
 | GET | `/api/runs` | List past checks | Phase 5 |
-| GET | `/api/runs/{id}` | Status and result of one check | Built. Test runs and scores arrive in Phases 4 and 5 |
+| GET | `/api/runs/{id}` | Status and result of one check | Built. Scores arrive in Phase 5 |
 | GET | `/api/runs/{id}/requests` | Summary of the requests made during a check | Phase 5 |
 
 ## Who may call the API
@@ -96,10 +96,13 @@ A rejected upload leaves nothing behind: no file and no run. If a file is in use
 
 | `scope` | Meaning |
 | --- | --- |
-| `files_only` | Only the files were read. The extension was never run. Every check ends this way until Phase 5 |
-| `full` | The extension was also run (Phase 5) |
+| `files_only` | The result covers the files only. Either this computer could not run the extension, or it was run but its behaviour was not compared, which arrives in Phase 5. `notice` says which |
+| `incomplete` | The extension was run and sent traffic around the recorder, so the result cannot show everything it did. Never show it as clean |
+| `full` | The extension was run and its behaviour compared (Phase 5) |
 
-A `files_only` update check has `null` for both `score` and `level`. **Show it as "files only", never as 0 or Low.**
+`notice` is a sentence that explains why a completed check is not `full`. Show it with the result. It is `null` for a `full` check, and queued, running and failed checks do not have it.
+
+A `files_only` or `incomplete` update check has `null` for both `score` and `level`. **Show it as "files only" or "incomplete", never as 0 or Low.**
 
 **200, completed update check** with `scope` `full`, as planned for Phase 5
 
@@ -112,6 +115,7 @@ A `files_only` update check has `null` for both `score` and `level`. **Show it a
   "created_at": "2026-01-01T12:00:00Z",
   "finished_at": "2026-01-01T12:01:00Z",
   "error": null,
+  "notice": null,
   "files": [
     {
       "role": "old",
@@ -144,7 +148,7 @@ A completed **first-install check** has no `score`, `level` or `findings`. It ha
 { "can_do": [], "did": [] }
 ```
 
-With `scope` `files_only`, `did` is `null`, because nothing was run. An empty list would wrongly say that the extension did nothing.
+With `scope` `files_only` or `incomplete`, `did` is `null` unless there is something to report about behaviour. An empty list would wrongly say that the extension did nothing. A list in such a check is not complete.
 
 A **failed** run has a message in `error` and no result fields. It must never be shown as low risk.
 
@@ -156,6 +160,8 @@ A **failed** run has a message in `error` and no result fields. It must never be
 | `all_websites` | Access to all websites | Yes |
 | `new_server` | Contacted a new server (Phase 5) | Yes |
 | `decoy_sent` | Sent decoy data (Phase 5) | Yes |
+| `monitoring_disabled` | High risk: tried to turn off monitoring. The extension sent traffic around the recorder | No |
+| `unseen_contact` | Tried to contact a server in a way Turncoat cannot read, such as WebRTC | No |
 | `other_permission` | Any other permission, or a website pattern in `permissions`, which Chrome ignores | No |
 | `website_access` | Access to some websites, or wider access when the old version already had all websites | No |
 | `optional_access` | A permission or website that the extension can ask the user for later | No |
@@ -173,6 +179,8 @@ At most 100 findings of each category are listed, and one more then says how man
 **404:** `not_found`.
 
 ## GET /api/runs/{id}/requests
+
+Not built yet (Phase 5). The summaries are already stored.
 
 Returns a summary only. Headers, bodies and query strings are deleted when the run ends and are never stored.
 

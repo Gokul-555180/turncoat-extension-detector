@@ -15,11 +15,13 @@ def db(database):
         yield connection
 
 
-def add_run(db, mode="update", status="queued", score=None, level=None, error=None, scope=None):
+def add_run(
+    db, mode="update", status="queued", score=None, level=None, error=None, scope=None, notice=None
+):
     db.execute(
-        "INSERT INTO runs (id, mode, status, created_at, score, level, error, scope)"
-        " VALUES ('run', ?, ?, ?, ?, ?, ?, ?)",
-        (mode, status, NOW, score, level, error, scope),
+        "INSERT INTO runs (id, mode, status, created_at, score, level, error, scope, notice)"
+        " VALUES ('run', ?, ?, ?, ?, ?, ?, ?, ?)",
+        (mode, status, NOW, score, level, error, scope, notice),
     )
 
 
@@ -69,9 +71,22 @@ def test_files_only_run_has_no_score(db, mode):
     add_run(db, mode=mode, status="completed", scope="files_only")
 
 
+def test_incomplete_run_is_kept_with_a_notice(db):
+    add_run(db, status="completed", scope="incomplete", notice="Avoided the recorder")
+
+
 @pytest.mark.parametrize(
     "values",
     [
+        {"status": "completed", "scope": "incomplete"},
+        {
+            "status": "completed",
+            "scope": "incomplete",
+            "notice": "x",
+            "score": 0,
+            "level": "low",
+        },
+        {"status": "running", "notice": "x"},
         {"status": "failed", "error": "Browser crashed", "score": 0, "level": "low"},
         {"status": "running", "score": 0, "level": "low"},
         {"status": "completed", "scope": "full"},
@@ -90,6 +105,9 @@ def test_files_only_run_has_no_score(db, mode):
         },
     ],
     ids=[
+        "incomplete run without a notice",
+        "incomplete run with a score",
+        "unfinished run with a notice",
         "failed run with a score",
         "unfinished run with a score",
         "full update without a score",
@@ -212,8 +230,34 @@ def test_version_2_database_keeps_its_data(database):
         rows = db.execute("SELECT id, scope, error FROM runs ORDER BY rowid")
         assert [tuple(r) for r in rows] == [("run", None, "x"), ("done", "full", None)]
         assert db.execute("SELECT count(*) FROM uploaded_files").fetchone()[0] == 1
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
         # The other tables must still point to the new runs table.
         db.execute("DELETE FROM runs WHERE id = 'run'")
         assert db.execute("SELECT count(*) FROM uploaded_files").fetchone()[0] == 0
         add_run(db, mode="update", status="completed", scope="files_only")
+
+
+def test_version_3_database_keeps_its_data(database):
+    init_db(database)
+    with closing(sqlite3.connect(database)) as old, old:
+        old.execute("DROP TABLE runs")
+        old.execute(
+            "CREATE TABLE runs (id TEXT PRIMARY KEY, mode TEXT NOT NULL,"
+            " status TEXT NOT NULL, created_at TEXT NOT NULL, finished_at TEXT,"
+            " error TEXT, score INTEGER, level TEXT,"
+            " scope TEXT CHECK (scope IN ('files_only', 'full')))"
+        )
+        old.execute(
+            "INSERT INTO runs VALUES ('run', 'update', 'completed', ?, ?, NULL, NULL,"
+            " NULL, 'files_only')",
+            (NOW, NOW),
+        )
+        add_file(old)
+        old.execute("PRAGMA user_version = 3")
+
+    init_db(database)
+
+    with closing(connect(database)) as db:
+        [run] = db.execute("SELECT id, scope, notice FROM runs")
+        assert tuple(run) == ("run", "files_only", None)
+        assert db.execute("SELECT count(*) FROM uploaded_files").fetchone()[0] == 1

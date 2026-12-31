@@ -8,16 +8,20 @@ CREATE TABLE IF NOT EXISTS runs (
     error       TEXT,
     score       INTEGER CHECK (score BETWEEN 0 AND 100),
     level       TEXT CHECK (level IN ('low', 'medium', 'high')),
-    -- How much was done: 'files_only' means the extension was never run.
-    scope       TEXT CHECK (scope IN ('files_only', 'full')),
+    -- How much was done: 'files_only' means that no comparison of behaviour was
+    -- made, 'incomplete' that the extension sent traffic around the recorder.
+    scope       TEXT CHECK (scope IN ('files_only', 'incomplete', 'full')),
+    notice      TEXT,  -- why a completed check is not a full one
 
     CHECK ((score IS NULL) = (level IS NULL)),
     CHECK ((scope IS NOT NULL) = (status = 'completed')),
     -- Only a full, completed update check has a score, and it must have one.
-    -- A failed or files-only run can therefore never be shown as Low, and a
-    -- first-install check never gets a score.
+    -- A failed, files-only or incomplete run can therefore never be shown as
+    -- Low, and a first-install check never gets a score.
     CHECK ((score IS NOT NULL) = (mode = 'update' AND scope IS 'full')),
-    CHECK ((error IS NOT NULL) = (status = 'failed'))
+    CHECK ((error IS NOT NULL) = (status = 'failed')),
+    CHECK (notice IS NULL OR status = 'completed'),
+    CHECK (scope IS NOT 'incomplete' OR notice IS NOT NULL)
 );
 
 -- What was uploaded. The files themselves are deleted when the run ends.

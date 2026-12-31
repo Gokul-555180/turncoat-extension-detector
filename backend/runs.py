@@ -5,6 +5,7 @@ until it ends.
 """
 
 import logging
+import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
@@ -22,16 +23,19 @@ from backend.integrity.cleanup import (
 from backend.integrity.errors import RejectedUpload
 from backend.integrity.uploads import recheck_hash, upload_path
 from backend.models import (
+    BrowserRun,
     ExtensionIdentity,
     ExtractedExtension,
     FileRole,
     Finding,
     Level,
     Mode,
+    RequestSummary,
     Scope,
     Section,
     StoredUpload,
 )
+from backend.sandbox.errors import BrowserRunFailed
 
 log = logging.getLogger(__name__)
 
@@ -100,8 +104,8 @@ def open_run(
     problem = NO_RESULT
     try:
         yield _unpack_run(database, upload_dir, run_id)
-    except RejectedUpload as rejection:
-        problem = rejection.message
+    except (RejectedUpload, BrowserRunFailed) as known:
+        problem = known.message
         raise
     except BaseException:
         problem = UNEXPECTED
@@ -143,29 +147,55 @@ def complete_run(
     findings: tuple[Finding, ...] = (),
     score: int | None = None,
     level: Level | None = None,
+    notice: str | None = None,
+    requests: tuple[RequestSummary, ...] = (),
 ) -> None:
-    """Save the findings and mark a running check as finished, in one step.
+    """Save the results and mark a running check as finished, in one step.
 
     Only a full update check has a score. The database refuses anything else.
+    `notice` tells the user why a check is not a full one.
     """
-    if any(finding.section is Section.DID for finding in findings):
-        raise NotImplementedError("Phase 5: findings from browser runs")
     with closing(connect(database)) as db, db:
         done = db.execute(
             "UPDATE runs SET status = 'completed', finished_at = ?, scope = ?,"
-            " score = ?, level = ? WHERE id = ? AND status = 'running'",
-            (timestamp(), scope, score, level, run_id),
+            " score = ?, level = ?, notice = ? WHERE id = ? AND status = 'running'",
+            (timestamp(), scope, score, level, notice, run_id),
         )
         if done.rowcount != 1:
             raise RunNotAvailable(run_id)
-        db.executemany(
-            "INSERT INTO findings (run_id, section, category, title, evidence,"
-            " file_path) VALUES (?, ?, ?, ?, ?, ?)",
-            [
-                (run_id, f.section, f.category, f.title, f.evidence, f.file_path)
-                for f in findings
-            ],
+        proof = _store_requests(db, run_id, requests)
+        for f in findings:
+            request_id = (
+                proof[f.browser_run, f.request_sequence] if f.request_sequence else None
+            )
+            db.execute(
+                "INSERT INTO findings (run_id, section, category, title, evidence,"
+                " file_path, observed_request_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    run_id,
+                    f.section,
+                    f.category,
+                    f.title,
+                    f.evidence,
+                    f.file_path,
+                    request_id,
+                ),
+            )
+
+
+def _store_requests(
+    db: sqlite3.Connection, run_id: str, requests: tuple[RequestSummary, ...]
+) -> dict[tuple[BrowserRun, int], int]:
+    """Return the database id of each request, so that findings can refer to it."""
+    ids = {}
+    for r in requests:
+        row = db.execute(
+            "INSERT INTO observed_requests (run_id, browser_run, method, scheme,"
+            " host, port, path, decoy_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (run_id, r.browser_run, r.method, r.scheme, r.host, r.port, r.path, r.decoy_seen),
         )
+        ids[r.browser_run, r.sequence] = row.lastrowid
+    return ids
 
 
 def read_run(database: Path, run_id: str) -> dict[str, object] | None:
@@ -194,6 +224,7 @@ def read_run(database: Path, run_id: str) -> dict[str, object] | None:
     result["files"] = [dict(row) for row in files]
     if run["status"] != "completed":
         return result
+    result["notice"] = run["notice"]
 
     listed = [dict(row) for row in findings]
     if run["mode"] == Mode.UPDATE:
@@ -202,11 +233,13 @@ def read_run(database: Path, run_id: str) -> dict[str, object] | None:
             "level": run["level"],
             "findings": listed,
         }
-    # An empty list would claim that the extension was run and did nothing.
-    was_run = run["scope"] == Scope.FULL
+    did = [f for f in listed if f["section"] == Section.DID]
+    # An empty list would claim that the extension was run, compared and did
+    # nothing.
+    was_compared = run["scope"] == Scope.FULL
     return result | {
         "can_do": [f for f in listed if f["section"] == Section.CAN_DO],
-        "did": [f for f in listed if f["section"] == Section.DID] if was_run else None,
+        "did": did if did or was_compared else None,
     }
 
 

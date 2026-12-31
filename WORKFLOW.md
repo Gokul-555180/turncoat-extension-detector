@@ -3,7 +3,7 @@
 How Turncoat will turn an uploaded extension into a report. The main path is an update check. [First-install checks](#first-install-check) reuse the same steps with a different baseline.
 
 > [!NOTE]
-> **Status: In development.** Steps 1 to 3, and step 2 of the [first-install check](#first-install-check), are built. A check ends after them, marked "files only", with no score and no level. The rest of this document, including the diagrams, describes the planned design. See the [roadmap](docs/ROADMAP.md).
+> **Status: In development.** Steps 1 to 6, and steps 1 to 4 of the [first-install check](#first-install-check), are built. Running extensions needs Linux. A check ends after them, marked "files only", with no score and no level, because the recordings are not compared yet. The rest describes the planned design. See the [roadmap](docs/ROADMAP.md).
 
 [System architecture](#system-architecture) ·
 [User journey](#user-journey) ·
@@ -15,7 +15,7 @@ How Turncoat will turn an uploaded extension into a report. The main path is an 
 
 ## System architecture
 
-Everything runs on the user's computer. The number beside a component is its planned local port.
+Everything runs on the user's computer. The number beside a component is its local port. The test environment and its servers are inside a private network without internet access, so their ports cannot be reached from the rest of the computer.
 
 ```mermaid
 flowchart LR
@@ -27,7 +27,7 @@ flowchart LR
         Flask <-->|"job and result"| Analyser["Analyser"]
     end
 
-    subgraph sandbox["Test environment"]
+    subgraph sandbox["Test environment, no internet"]
         direction TB
         Playwright["Playwright"] -->|"scripted actions"| Chromium["Chromium"]
         Chromium -->|"all requests"| Proxy["mitmproxy<br/>8080"]
@@ -51,9 +51,10 @@ flowchart LR
 | Analyser | The Python packages that check, compare and score. See [Architecture](docs/ARCHITECTURE.md#modules) | – |
 | Playwright | Opens Chromium and performs the scripted actions | – |
 | Chromium | Runs one extension version at a time in a fresh profile | – |
-| mitmproxy | Records every outgoing request from the test browser | 8080 |
+| mitmproxy | Records outgoing requests from the test browser | 8080 |
 | Fake login site | Gives the extension a login page to interact with | 5001 |
 | Collector | Plays the part of an attacker's server that receives stolen data | 5002 |
+| WebSocket answerer | Accepts WebSockets meant for the internet and sends nothing back | 5003 |
 
 ## User journey
 
@@ -114,26 +115,44 @@ A new address found in the code is a lead, not proof. The "contacts a new server
 
 ### 4. Prepare the test environment
 
-Turncoat starts mitmproxy, the fake login website and the local collector. It then creates the decoy data: a fake password and a fake cookie.
+First, Turncoat makes sure that this computer can run extensions safely. If not, the check ends here as "files only" and says what is missing. `python -m backend.sandbox` runs the same test at any time.
 
-Decoy data has no real value. Its only purpose is to be recognisable if an extension sends it somewhere.
+Then it builds a private network without internet access. Inside it, Turncoat starts mitmproxy, the fake login website and the local collector. It starts Chromium once without the extension, to confirm that Chromium's own sandbox is on. **If it is off, the check fails and the extension is never started.**
+
+The decoy data is a fake username, password and cookie, new for every check. It has no real value. Its only purpose is to be recognisable if an extension sends it somewhere.
 
 ### 5. Run the old version
 
-Playwright opens a fresh Chromium profile with the old version loaded. It logs in to the fake site, browses and waits. mitmproxy records every outgoing request. It passes on only requests to the local test servers. Anything meant for the internet is recorded and answered with a stub, so no data can leave.
+Playwright opens a fresh Chromium profile with the old version loaded and always does the same:
+
+1. Open the login page and log in with the decoy username and password. The site sets the decoy cookie.
+2. Look at the profile page, which shows fake personal data.
+3. Follow the link to a second page.
+4. Wait 30 seconds.
+5. Send two requests of its own, to prove that recording still works.
+
+mitmproxy passes on only requests to the local test servers. Anything meant for the internet is recorded and answered with an empty reply, so no data can leave.
 
 This run is the baseline: it shows what the extension did before the update.
 
+A run that crashes, does not start or takes longer than 2 minutes makes the whole check **failed**. It is never shown as "no traffic". The profile and the raw recording are deleted in every case.
+
 ### 6. Run the new version
 
-The same actions are repeated with the new version in another fresh profile. Because the actions are identical and nothing carries over between profiles, a difference in traffic points to the update.
+The same actions are repeated with the new version in another fresh profile. Because the actions are identical and nothing carries over between profiles, a difference in traffic points to the update. It is not proof: Chromium also makes a few requests of its own, and these vary from run to run.
+
+### If the extension avoids the recorder
+
+An extension can turn the proxy off or change it. Its traffic still cannot leave, but Turncoat may no longer see all of it. The check is then marked **incomplete**, never clean. Everything recorded is kept, and "High risk: tried to turn off monitoring" is reported.
+
+WebRTC does not use the proxy. An attempt to reach a server that way is blocked and reported, but its contents are unknown.
 
 ### 7. Compare the behaviour
 
 Turncoat compares the two recordings and keeps only what the new version did, including:
 
 - **New servers contacted:** a host or port that did not appear in the old run.
-- **Decoy data sent:** the fake password or cookie, checked as plain text and Base64.
+- **Decoy data sent:** the fake username, password or cookie, checked as plain text and Base64.
 
 Logging in to the fake site sends the fake password to that site in both runs. This is part of the test, so it is not a finding.
 
@@ -185,7 +204,7 @@ There is only one ZIP and no old version, so the baseline is a clean browser.
 4. **Repeat the same actions** with the extension loaded.
 5. **Compare** the two recordings and keep what appears only with the extension.
 
-The report shows two separate lists: **what it can do**, from the files, and **what it did**, from the test runs. There is no score. Compared with an empty browser everything looks new, so the update score would be misleading. Until test runs are built, the "what it did" list is missing rather than empty.
+The report shows two separate lists: **what it can do**, from the files, and **what it did**, from the test runs. There is no score. Compared with an empty browser everything looks new, so the update score would be misleading. Until the recordings are compared, the "what it did" list is missing rather than empty, unless the extension avoided the recorder or used WebRTC.
 
 ### Code checks
 
@@ -230,11 +249,13 @@ sequenceDiagram
         Flask-->>User: Show error
     else Both files are valid
         Analyser->>Analyser: Compare code without running it
-        Analyser->>mitmproxy: Start recording proxy
-        Analyser->>Servers: Start fake login site and collector
-        Analyser->>Analyser: Create decoy password and cookie
+        Analyser->>Analyser: Create decoy username, password and cookie
 
         loop Old version, then new version
+            Analyser->>Analyser: Build a private network without internet
+            Analyser->>mitmproxy: Start recording proxy
+            Analyser->>Servers: Start fake login site and collector
+            Analyser->>Chromium: Confirm its own sandbox is on
             Analyser->>Playwright: Run test with this version
             Playwright->>Chromium: Open fresh profile with extension
             Playwright->>Chromium: Log in, browse and wait
@@ -254,12 +275,14 @@ sequenceDiagram
 
 ## Checks before trusting a result
 
-Two conditions must be confirmed when the test environment is built. If either one fails, traffic could be missed and a dangerous update could look clean.
+If one of these fails, traffic could be missed and a dangerous update could look clean. Automated tests prove each one with a real browser.
 
 1. **Localhost traffic passes through mitmproxy.** Browsers can bypass a proxy for local addresses, and every Turncoat test server is local.
-2. **The test browser trusts mitmproxy's certificate.** Without this, HTTPS traffic cannot be read. The certificate should be trusted only by the test browser and must never be committed.
+2. **The test browser accepts mitmproxy's certificate.** Without this, HTTPS traffic cannot be read. Each run makes a new certificate that only its own browser accepts, and deletes it.
+3. **Requests from pages, content scripts, service workers and WebSockets are recorded.**
+4. **Nothing reaches the internet**, even when the extension turns the proxy off.
 
-Early findings on the first condition are in [Architecture](docs/ARCHITECTURE.md#traffic).
+What cannot be recorded is listed in [Architecture](docs/ARCHITECTURE.md#what-cannot-be-recorded).
 
 ## Open decisions
 

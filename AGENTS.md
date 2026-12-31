@@ -11,7 +11,7 @@ Turncoat is a local web app that checks Chrome extensions (Manifest V3 only) for
 
 It should stay small, open and explainable, with evidence for every finding.
 
-**Status: In development.** Phases 1 to 3 are built. Phase 4, sandbox runs and traffic capture, is next: settle its [open decisions](docs/ARCHITECTURE.md#open-decisions) with the project owner before starting. Describe unbuilt features as planned, and never document results or commands that have not been tested.
+**Status: In development.** Phases 1 to 4 are built. Phase 5, comparison and scoring, is next. Describe unbuilt features as planned, and never document results or commands that have not been tested.
 
 Read these before making changes:
 
@@ -37,8 +37,8 @@ turncoat-extension-detector/
 │   ├── api/                 HTTP endpoints
 │   ├── integrity/           Safe upload, hashing, extraction and deletion
 │   ├── analysis/            File analysis and comparison
-│   ├── sandbox/             Playwright runs in fresh profiles
-│   ├── capture/             mitmproxy recording
+│   ├── sandbox/             Playwright runs in fresh profiles, without internet (Linux)
+│   ├── capture/             mitmproxy recording and request summaries
 │   ├── scoring/             Update score
 │   ├── db/                  SQLite schema and connection
 │   └── tests/               Automated tests
@@ -58,6 +58,7 @@ Run from the project folder. On Windows, use `.venv\Scripts\python` instead of `
 | --- | --- |
 | Start the backend | `.venv/bin/python -m backend` |
 | Run the tests | `.venv/bin/python -m pytest` |
+| Check whether extensions can be run here | `.venv/bin/python -m backend.sandbox` |
 | Start the frontend | `npm run dev` in `frontend/` |
 | Check and build the frontend | `npm run build` in `frontend/` |
 
@@ -76,6 +77,7 @@ Keep these the same in the code and in every document.
 | Flask | 5000 |
 | Fake login site | 5001 |
 | Collector | 5002 |
+| WebSocket answerer, sandbox only | 5003 |
 | Frontend development server | 5173 |
 | mitmproxy | 8080 |
 
@@ -92,7 +94,9 @@ Levels: 0–29 Low, 30–59 Medium, 60–100 High.
 
 Upload limits: 20 MB for each ZIP, 50 MB unpacked, 2000 files, 1 MB for `manifest.json`. Uploads that are never analysed are deleted after 1 hour.
 
-Until Phase 5, a check completes as "files only", with no score and no level. Never show that as 0 or Low.
+Browser runs: 30 seconds of waiting, at most 2 minutes for each run. A run that crashes or times out makes the check fail.
+
+Until Phase 5, a check completes as "files only", or as "incomplete" when the extension avoided the recorder. Neither has a score or a level. Never show them as 0, Low or clean.
 
 Never present Low as "safe". It means nothing suspicious was seen in this test.
 
@@ -110,6 +114,8 @@ Never present Low as "safe". It means nothing suspicious was seen in this test.
 
 - Use only fake data and the project's own sample extensions.
 - Keep the `Host` and `Origin` checks in `backend/api/guard.py` on every endpoint.
+- Run extensions only through `run_in_sandbox` in `backend/sandbox/machine.py`. If the private network cannot be built, check files only. Never run an extension with less protection.
+- Never start Chromium with its own sandbox off, and never remove the checks for it.
 - Keep all test traffic on localhost. The proxy must never forward a request to the internet.
 - Never run real malware or use real accounts.
 - Never commit certificates, keys, browser profiles or uploaded files.

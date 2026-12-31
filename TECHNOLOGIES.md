@@ -3,7 +3,7 @@
 What each technology does in Turncoat, and why it was chosen.
 
 > [!NOTE]
-> **Status: In development.** Python, Flask, SQLite, pytest and the frontend tools are in use. Playwright and mitmproxy are installed but not used until Phase 4, and the fake login page and local test servers do not exist yet. Each section describes the full planned role. Exact versions are in [`requirements.txt`](requirements.txt) and [`frontend/package.json`](frontend/package.json).
+> **Status: In development.** Everything listed here is in use. Comparing behaviour, scoring and the report are not built yet. Each section describes the full planned role. Exact versions are in [`requirements.txt`](requirements.txt) and [`frontend/package.json`](frontend/package.json).
 
 [Back to README](README.md) · [Workflow](WORKFLOW.md)
 
@@ -18,6 +18,7 @@ What each technology does in Turncoat, and why it was chosen.
 | [Playwright](#playwright) | Browser automation | – |
 | [Chromium](#chromium) | Test browser | – |
 | [mitmproxy](#mitmproxy) | Traffic recording | 8080 |
+| [Linux namespaces and pyroute2](#linux-namespaces-and-pyroute2) | No internet for the test browser | – |
 | [JavaScript and HTML](#javascript-and-html) | Sample extensions and fake login page | – |
 | [Local test servers](#local-test-servers) | Fake login site and collector | 5001, 5002 |
 | [pytest](#pytest) | Automated tests | – |
@@ -52,24 +53,31 @@ What each technology does in Turncoat, and why it was chosen.
 
 **What it does here:** opens the test browser, logs in to the fake site, browses and waits. It then repeats the same actions for the run it is compared with.
 
-**Why it was chosen:** the comparison is only fair if both runs get identical actions. Scripted automation provides that; manual clicking does not. Playwright also supports loading extensions into its bundled Chromium.
+**Why it was chosen:** the comparison is only fair if both runs get identical actions. Scripted automation provides that; manual clicking does not. Playwright also supports loading extensions into its own Chromium.
+
+**Good to know:** Playwright switches Chromium's own sandbox off unless told otherwise. Turncoat turns it on, refuses to start Chromium with any option that turns it off, and checks the running browser as well.
 
 ## Chromium
 
 **What it does here:** runs each extension version in its own fresh profile, so nothing carries over from one run to the next.
 
-**Why it was chosen:** regular Chrome and Edge no longer allow extensions to be loaded this way. The Chromium build bundled with Playwright does, and it is separate from the browser the user relies on every day.
+**Why it was chosen:** regular Chrome and Edge no longer allow extensions to be loaded this way. The Chromium build that belongs to Playwright does, and it is separate from the browser the user relies on every day.
 
 ## mitmproxy
 
-**What it does here:** sits between the test browser and the local servers and records every outgoing request. Requests meant for the internet are answered with a stub, so nothing leaves the computer. The recordings are deleted when the run ends. Only a summary of each request is kept, as evidence for the report.
+**What it does here:** sits between the test browser and the local servers and records outgoing requests. Requests meant for the internet are answered with an empty reply. The recordings are deleted when the run ends. Only a summary of each request is kept, as evidence for the report.
 
 **Why it was chosen:** it shows the address and content of each request, can inspect HTTPS, and can be scripted in Python.
 
-**What must be confirmed:**
+**What it cannot do alone:** an extension can turn a proxy off. mitmproxy is therefore only the recorder. The private network below is what stops traffic from leaving.
 
-- Localhost traffic passes through the proxy. Browsers can bypass a proxy for local addresses.
-- The test browser trusts mitmproxy's certificate, so that HTTPS traffic can be read.
+## Linux namespaces and pyroute2
+
+**What they do here:** Linux namespaces give each run its own private network, process list and view of the file system. The network has no connection to the outside. pyroute2 sets it up from Python, and anything that avoids the proxy ends in a dead end where Turncoat can see it.
+
+**Why they were chosen:** they are part of Linux and need no administrator rights on most systems. The block does not depend on the browser or the extension behaving well.
+
+**Limits:** only Linux has them, so running extensions needs Linux. Windows with WSL2 should work and has not been tested yet. pyroute2 is installed on Linux only.
 
 ## JavaScript and HTML
 
@@ -83,7 +91,7 @@ What each technology does in Turncoat, and why it was chosen.
 
 **Why they were chosen:** running both locally means the full attack can be demonstrated with fake data and no outside service. Separate ports let Turncoat tell the two apart, because a new port counts as a new server.
 
-**Framework:** Not decided.
+**Framework:** Flask, the same as for the API. They run inside the private network, so the rest of the computer cannot reach them.
 
 ## pytest
 
@@ -95,4 +103,4 @@ What each technology does in Turncoat, and why it was chosen.
 
 | Technology | Reason |
 | --- | --- |
-| Docker | Not part of the current design |
+| Docker | Not part of the current design. Linux namespaces give the isolation Turncoat needs without it |
