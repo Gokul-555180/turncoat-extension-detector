@@ -3,7 +3,7 @@
 How Turncoat's parts fit together, and the rules that keep it safe.
 
 > [!NOTE]
-> **Status: In development.** Phases 1 and 2 are built: the foundation, and safe uploads with integrity checks. Analysis, test runs, scoring and reports are planned. See the [roadmap](ROADMAP.md).
+> **Status: In development.** Phases 1 to 3 are built: the foundation, safe uploads with integrity checks, and file analysis. Test runs, scoring and reports are planned. See the [roadmap](ROADMAP.md).
 
 [Data flow](#data-flow) ·
 [Modules](#modules) ·
@@ -27,7 +27,7 @@ A first-install check has no score on purpose. Compared with an empty browser ev
 
 ## Data flow
 
-This is the planned flow. Today an upload goes through the checks in `integrity`, is saved, and waits. `open_run`, which unpacks a waiting upload and marks its run as running, is built and tested, but nothing calls it until analysis exists.
+This is the planned flow. Today an upload goes through `integrity` and is queued. The worker then unpacks it, runs `analysis/files.py` and saves the findings, and the check ends as "files only". The `sandbox`, `capture`, behaviour and scoring parts do not exist yet.
 
 Names such as `Capture` and `Finding` are the data types passed between modules, defined in [`backend/models.py`](../backend/models.py).
 
@@ -51,15 +51,20 @@ flowchart TD
 
 | Package | Responsibility | Built in |
 | --- | --- | --- |
-| `api/` | HTTP endpoints. See the [API contract](API.md) | Health and uploads built, the rest in Phase 5 |
-| `integrity/` | Safe upload, hashing, archive checks, extraction and deletion | Built. Extraction is not used by the app yet |
-| `analysis/files.py` | Reads the manifest and code without running them | Phase 3 |
+| `api/` | HTTP endpoints. See the [API contract](API.md) | Health, uploads and reading one check are built. The rest in Phase 5 |
+| `integrity/` | Safe upload, hashing, archive checks, extraction and deletion | Built |
+| `analysis/files.py` | Turns what the files say into findings, for both modes | Built |
+| `analysis/manifest.py` | Reads permissions, websites and scripts from the manifest | Built |
+| `analysis/websites.py` | The one rule for what counts as all websites | Built |
+| `analysis/purpose.py` | Compares sensitive access with the name and description | Built |
+| `analysis/code_checks.py` | Looks for risky patterns in the code, as text | Built |
 | `sandbox/` | Runs an extension in a fresh Chromium profile | Phase 4 |
 | `capture/` | Records traffic with mitmproxy | Phase 4 |
 | `analysis/behaviour.py` | Compares two recordings | Phase 5 |
 | `scoring/` | Scores update checks | Phase 5 |
 | `db/` | SQLite schema and connection | Built |
-| `runs.py` | Starts and ends a run, and always deletes its files | Built. Only queuing and cleanup are used by the app so far |
+| `runs.py` | Starts and ends a run, and always deletes its files | Built |
+| `worker.py` | Runs queued checks in the background, one at a time | Built. Reads files only so far |
 | `lock.py` | Stops a second copy from using the same folder | Built |
 
 Two files are shared by all of them: `config.py` holds every port, limit and scoring value, and `models.py` holds the data types.
@@ -90,19 +95,20 @@ erDiagram
 
 | Table | Holds |
 | --- | --- |
-| `runs` | One row per check: mode, status, score and level |
+| `runs` | One row per check: mode, status, scope, score and level |
 | `uploaded_files` | Each ZIP's file name and SHA-256, and the extension's name and version. No file contents |
 | `observed_requests` | A summary of each request: run (`baseline`, `old` or `new`), method, scheme, host, port, path and whether decoy data was seen |
 | `findings` | Each finding, linked to the request that proves it where there is one |
 
 The database itself refuses misleading results:
 
-- A score can exist only on a completed update check, so a failed run can never be shown as Low.
-- An update check cannot be marked completed without a score.
+- A completed check must say how much was done: `files_only` or `full`. No other check has a scope.
+- A score can exist only on a `full` update check, so a failed or files-only check can never be shown as Low.
+- An update check cannot be marked `full` without a score.
 - A failed run must have an error message, and no other run may have one.
 - A stored path cannot contain a query string or fragment.
 
-**Version:** the schema is version 2, stored in SQLite's `user_version`. An empty Phase 1 database is upgraded when the backend starts. One that holds data, or has any other version, is left alone: the backend stops and asks you to move the file. Raise the version whenever the schema changes.
+**Version:** the schema is version 3, stored in SQLite's `user_version`. A version 2 database is upgraded when the backend starts and keeps its data. An empty Phase 1 database is upgraded too. One that holds data, or has any other version, is left alone: the backend stops and asks you to move the file. Raise the version whenever the schema changes.
 
 ## Safety design
 
@@ -139,9 +145,19 @@ Extension names, versions and file names are untrusted text. Control characters 
 | Run times, file names, hashes, extension names and versions, findings and request summaries | Kept in SQLite |
 
 - **After a crash:** the next start deletes every leftover upload and marks unfinished runs as failed.
-- **If a file cannot be deleted**, for example because another program has it open, Turncoat logs it. Files of a run that has ended are tried again every minute. Files of a rejected upload, which has no run, wait until the next start.
+- **If a file cannot be deleted**, for example because another program has it open, Turncoat logs it. They are tried again every minute, including the files of a rejected upload.
 - **Only run folders are deleted:** those with a Turncoat run ID as their name, directly inside `instance/uploads/`. Links are never followed.
 - **Decoy data is masked** if it appears in a stored host or path (planned with traffic capture).
+
+### Reading extension files
+
+- Files are read as text. Nothing in them is imported or executed.
+- Every repeat in a search pattern has a limit, so no file can make a search take very long.
+- Each kind of finding has its own limit of 100, and what was left out is stated. A flood of server addresses therefore cannot hide a permission or risky code.
+- A manifest whose permissions or scripts are malformed fails the check with a clear message. They are never treated as empty.
+- Everything taken from a file is cleaned and shortened before it is stored.
+
+[WORKFLOW.md](../WORKFLOW.md#code-checks) lists the checks.
 
 ### Running extensions
 
@@ -187,6 +203,14 @@ Agreed with the project owner. Do not change these without asking.
 | Decoy data in a host or path | Masked before it is stored | 2 |
 | `GET /api/runs/{id}/requests` | Kept, and returns only the summary | 2 |
 | Who may call the API | Requests from other origins, or with a `Host` other than `localhost` or `127.0.0.1` on the app's port, are refused | 2 |
+| Stated purpose | The name and description in the manifest. The author writes them, so they may raise a warning but never lower one. A matching word only means no extra warning, and is never shown as "safe" or "explained" | 3 |
+| Access to all websites | `<all_urls>`, or any pattern whose host is exactly `*`. The same rule is used for permissions and content scripts | 3 |
+| Content scripts | All-websites access in a content script counts even without `host_permissions` | 3 |
+| Optional permissions | Reported but not scored. One that becomes required counts as new | 3 |
+| When a check starts | Right after upload, in a background worker, one check at a time | 3 |
+| Checks before scoring exists | Can complete with no score and no level, marked "files only". Never shown as 0 or Low | 3 |
+| Many findings | Limited separately for each type | 3 |
+| `GET /api/runs/{id}` | Built in Phase 3 instead of Phase 5, so results can be read | 3 |
 
 Decisions about recorded traffic apply from Phase 4, when recording is built. The database and data types already follow them.
 
@@ -194,9 +218,5 @@ Decisions about recorded traffic apply from Phase 4, when recording is built. Th
 
 | Topic | Needed by | Status |
 | --- | --- | --- |
-| Where an extension's "stated purpose" comes from: its manifest description or the user | Phase 3 | Not decided. Proposal: show the manifest description beside the permissions |
-| Whether patterns such as `https://*/*` count as access to all websites | Phase 3 | Not decided. Proposal: yes. This changes the scoring, so it needs approval |
-| When a queued check starts, and whether it runs in the background | Phase 3 | Not decided |
-| How an update check ends before scoring exists. The database cannot complete one without a score, and scoring arrives in Phase 5 | Phase 3 | Not decided |
 | Pages visited and waiting time in each run | Phase 4 | Not decided |
 | Framework for the local test servers | Phase 4 | Not decided |

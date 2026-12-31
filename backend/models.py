@@ -35,6 +35,13 @@ class Section(StrEnum):
     DID = "did"  # seen during a browser run
 
 
+class Scope(StrEnum):
+    """How much of a completed check was done."""
+
+    FILES_ONLY = "files_only"  # the extension was never run, so no score exists
+    FULL = "full"
+
+
 class Category(StrEnum):
     # These four make up the update score.
     SENSITIVE_PERMISSION = "sensitive_permission"
@@ -42,7 +49,10 @@ class Category(StrEnum):
     NEW_SERVER = "new_server"
     DECOY_SENT = "decoy_sent"
     # These are reported but never scored.
-    UNUSUAL_PERMISSION = "unusual_permission"
+    OTHER_PERMISSION = "other_permission"
+    WEBSITE_ACCESS = "website_access"  # narrower than all websites
+    OPTIONAL_ACCESS = "optional_access"  # Chrome asks the user before granting it
+    UNUSUAL_PERMISSION = "unusual_permission"  # not mentioned in the description
     DYNAMIC_CODE = "dynamic_code"  # eval or new Function
     OBFUSCATED_CODE = "obfuscated_code"
     REMOTE_CODE = "remote_code"
@@ -92,6 +102,7 @@ class Manifest:
     host_permissions: frozenset[str]
     optional_host_permissions: frozenset[str]
     content_script_matches: frozenset[str]
+    scripts: frozenset[str]  # files the manifest runs as code
 
 
 @dataclass(frozen=True)
@@ -108,13 +119,25 @@ class Finding:
 
 
 @dataclass(frozen=True)
+class CodeSignal:
+    """Something noticed in the code. A lead, not proof."""
+
+    category: Category
+    title: str
+    excerpt: str  # what tells two signals of one category apart
+    file_path: str  # where it was first seen
+    line: int
+
+
+@dataclass(frozen=True)
 class FileAnalysis:
     """Everything learned from one extension without running it."""
 
     role: FileRole
     manifest: Manifest
-    server_addresses: frozenset[str]
-    findings: tuple[Finding, ...]
+    signals: tuple[CodeSignal, ...]
+    # Types with so many matches that reading stopped early.
+    truncated: frozenset[Category] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -195,4 +218,4 @@ class FirstInstallResult:
     """
 
     can_do: tuple[Finding, ...]
-    did: tuple[Finding, ...]
+    did: tuple[Finding, ...] | None  # None when the extension was never run

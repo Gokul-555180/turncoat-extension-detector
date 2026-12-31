@@ -5,6 +5,12 @@ export default defineConfig(({ mode }) => {
   // Use the same TURNCOAT_PORT setting as the backend.
   const backendPort = loadEnv(mode, ".", "TURNCOAT_").TURNCOAT_PORT ?? "5000";
 
+  if (!/^[0-9]{1,5}$/.test(backendPort) || +backendPort < 1 || +backendPort > 65535) {
+    throw new Error(
+      `TURNCOAT_PORT must be a whole number from 1 to 65535, not "${backendPort}".`,
+    );
+  }
+
   return {
     plugins: [react()],
     server: {

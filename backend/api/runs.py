@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from flask import current_app, request
 from werkzeug.datastructures import FileStorage, MultiDict
-from werkzeug.exceptions import RequestEntityTooLarge
+from werkzeug.exceptions import NotFound, RequestEntityTooLarge
 from werkzeug.formparser import FormDataParser
 
 from backend import config
@@ -15,7 +15,7 @@ from backend.integrity.errors import RejectedUpload, RejectionCode
 from backend.integrity.manifest import read_identity
 from backend.integrity.uploads import IncomingFile, megabytes, store_upload
 from backend.models import FileRole, Mode
-from backend.runs import queue_run
+from backend.runs import queue_run, read_run
 
 ROLES = {
     Mode.UPDATE: (FileRole.OLD, FileRole.NEW),
@@ -58,11 +58,22 @@ def create_run() -> tuple[dict[str, str], int]:
         queue_run(database, run_id, mode, accepted)
     except BaseException:
         # Windows cannot delete a file that is still open.
-        for file in incoming:
-            file.close()
-        delete_run_files(upload_dir, run_id)
+        try:
+            for file in incoming:
+                file.close()
+        finally:
+            delete_run_files(upload_dir, run_id)
         raise
+    current_app.config["ON_RUN_QUEUED"]()
     return {"id": run_id, "status": "queued"}, 202
+
+
+@api.get("/runs/<run_id>")
+def get_run(run_id: str) -> dict[str, object]:
+    run = read_run(current_app.config["DATABASE"], run_id)
+    if run is None:
+        raise NotFound("There is no check with this ID.")
+    return run
 
 
 def _receive(

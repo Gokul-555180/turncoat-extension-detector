@@ -3,7 +3,6 @@
 import pytest
 
 from backend.analysis.behaviour import compare_behaviour
-from backend.analysis.files import analyse_files, compare_files
 from backend.capture.recorder import TrafficRecorder
 from backend.capture.summary import summarise_requests
 from backend.models import BrowserRun
@@ -16,8 +15,6 @@ recorder = TrafficRecorder(BrowserRun.BASELINE)
 @pytest.mark.parametrize(
     ("stub", "argument_count"),
     [
-        (analyse_files, 1),
-        (compare_files, 2),
         (compare_behaviour, 3),
         (run_browser, 3),
         (recorder.start, 0),

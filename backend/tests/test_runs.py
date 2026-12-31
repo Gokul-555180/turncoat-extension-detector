@@ -11,7 +11,7 @@ from backend.db import connect
 from backend.integrity.cleanup import delete_run_files, run_folder
 from backend.integrity.errors import RejectedUpload
 from backend.lock import AlreadyRunning, lock_instance
-from backend.models import FileRole
+from backend.models import FileRole, Scope
 from backend.tests.zips import sample_zip
 
 
@@ -38,7 +38,7 @@ def test_files_are_deleted_after_success(database, upload_dir, run_id, get_run):
         root = extensions[FileRole.SINGLE].root
         assert (root / "manifest.json").exists()
         assert get_run(run_id)["status"] == "running"
-        runs.complete_run(database, run_id)
+        runs.complete_run(database, run_id, Scope.FILES_ONLY)
 
     assert not list(upload_dir.iterdir())
     run = get_run(run_id)
@@ -114,13 +114,32 @@ def test_failed_deletion_is_retried(
     with monkeypatch.context() as patch:
         patch.setattr("backend.integrity.cleanup.shutil.rmtree", locked)
         with runs.open_run(database, upload_dir, run_id):
-            runs.complete_run(database, run_id)
+            runs.complete_run(database, run_id, Scope.FILES_ONLY)
     assert "Could not delete" in caplog.text
     assert (upload_dir / run_id).exists()
 
     runs.clear_expired(database, upload_dir)
 
     assert not list(upload_dir.iterdir())
+
+
+def test_failed_deletion_of_a_rejected_upload_is_retried(
+    database, upload_dir, upload, monkeypatch
+):
+    def locked(*_):
+        raise PermissionError("file is open")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("backend.integrity.cleanup.shutil.rmtree", locked)
+        assert upload(single=b"not a ZIP").status_code == 400
+        runs.clear_expired(database, upload_dir)
+    assert len(list(upload_dir.iterdir())) == 1
+    arriving = upload_dir / ("a" * 32)
+    arriving.mkdir()
+
+    runs.clear_expired(database, upload_dir)
+
+    assert list(upload_dir.iterdir()) == [arriving]
 
 
 def test_startup_clears_leftovers(database, upload_dir, upload, run_id, get_run):

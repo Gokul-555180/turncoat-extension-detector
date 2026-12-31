@@ -13,15 +13,23 @@ from pathlib import Path
 from backend import config
 from backend.db import connect
 from backend.integrity.archive import extract_archive
-from backend.integrity.cleanup import delete_run_files, run_folder, stored_run_ids
+from backend.integrity.cleanup import (
+    delete_run_files,
+    retry_failed_deletions,
+    run_folder,
+    stored_run_ids,
+)
 from backend.integrity.errors import RejectedUpload
 from backend.integrity.uploads import recheck_hash, upload_path
 from backend.models import (
     ExtensionIdentity,
     ExtractedExtension,
     FileRole,
+    Finding,
     Level,
     Mode,
+    Scope,
+    Section,
     StoredUpload,
 )
 
@@ -60,6 +68,16 @@ def queue_run(
                 for f, who in files
             ],
         )
+
+
+def next_queued_run(database: Path) -> str | None:
+    """Return the run that has waited longest."""
+    with closing(connect(database)) as db:
+        # Creation times are only exact to the second, so use insertion order.
+        row = db.execute(
+            "SELECT id FROM runs WHERE status = 'queued' ORDER BY rowid LIMIT 1"
+        ).fetchone()
+    return row["id"] if row else None
 
 
 @contextmanager
@@ -119,17 +137,77 @@ def _unpack_run(
 
 
 def complete_run(
-    database: Path, run_id: str, score: int | None = None, level: Level | None = None
+    database: Path,
+    run_id: str,
+    scope: Scope,
+    findings: tuple[Finding, ...] = (),
+    score: int | None = None,
+    level: Level | None = None,
 ) -> None:
-    """Mark a running check as finished. Only update checks have a score."""
+    """Save the findings and mark a running check as finished, in one step.
+
+    Only a full update check has a score. The database refuses anything else.
+    """
+    if any(finding.section is Section.DID for finding in findings):
+        raise NotImplementedError("Phase 5: findings from browser runs")
     with closing(connect(database)) as db, db:
         done = db.execute(
-            "UPDATE runs SET status = 'completed', finished_at = ?, score = ?, level = ?"
-            " WHERE id = ? AND status = 'running'",
-            (timestamp(), score, level, run_id),
+            "UPDATE runs SET status = 'completed', finished_at = ?, scope = ?,"
+            " score = ?, level = ? WHERE id = ? AND status = 'running'",
+            (timestamp(), scope, score, level, run_id),
         )
         if done.rowcount != 1:
             raise RunNotAvailable(run_id)
+        db.executemany(
+            "INSERT INTO findings (run_id, section, category, title, evidence,"
+            " file_path) VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                (run_id, f.section, f.category, f.title, f.evidence, f.file_path)
+                for f in findings
+            ],
+        )
+
+
+def read_run(database: Path, run_id: str) -> dict[str, object] | None:
+    """Return one check in the shape promised in docs/API.md."""
+    with closing(connect(database)) as db:
+        db.execute("BEGIN")  # so that all three queries see the same moment
+        run = db.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+        if run is None:
+            return None
+        files = db.execute(
+            "SELECT role, original_name, sha256, extension_name, extension_version"
+            " FROM uploaded_files WHERE run_id = ? ORDER BY rowid",
+            (run_id,),
+        ).fetchall()
+        findings = db.execute(
+            "SELECT section, category, title, evidence, file_path,"
+            " observed_request_id AS request_id"
+            " FROM findings WHERE run_id = ? ORDER BY id",
+            (run_id,),
+        ).fetchall()
+
+    result: dict[str, object] = {
+        key: run[key]
+        for key in ("id", "mode", "status", "scope", "created_at", "finished_at", "error")
+    }
+    result["files"] = [dict(row) for row in files]
+    if run["status"] != "completed":
+        return result
+
+    listed = [dict(row) for row in findings]
+    if run["mode"] == Mode.UPDATE:
+        return result | {
+            "score": run["score"],
+            "level": run["level"],
+            "findings": listed,
+        }
+    # An empty list would claim that the extension was run and did nothing.
+    was_run = run["scope"] == Scope.FULL
+    return result | {
+        "can_do": [f for f in listed if f["section"] == Section.CAN_DO],
+        "did": [f for f in listed if f["section"] == Section.DID] if was_run else None,
+    }
 
 
 def _fail(database: Path, reason: str, condition: str, *values: str) -> None:
@@ -172,7 +250,9 @@ def clear_expired(
                 "SELECT id FROM runs WHERE status IN ('completed', 'failed')"
             )
         }
-    # A folder without a row is an upload still arriving, so it is left alone.
+    # A folder without a row may be an upload still arriving, so it is left
+    # alone here. A rejected upload is known only from its failed deletion.
     for run_id in stored:
         if run_id in ended:
             delete_run_files(upload_dir, run_id)
+    retry_failed_deletions(upload_dir)

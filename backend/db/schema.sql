@@ -8,11 +8,15 @@ CREATE TABLE IF NOT EXISTS runs (
     error       TEXT,
     score       INTEGER CHECK (score BETWEEN 0 AND 100),
     level       TEXT CHECK (level IN ('low', 'medium', 'high')),
+    -- How much was done: 'files_only' means the extension was never run.
+    scope       TEXT CHECK (scope IN ('files_only', 'full')),
 
     CHECK ((score IS NULL) = (level IS NULL)),
-    -- Only a completed update check has a score. A failed run can therefore
-    -- never be shown as Low, and a first-install check never gets one.
-    CHECK ((score IS NOT NULL) = (mode = 'update' AND status = 'completed')),
+    CHECK ((scope IS NOT NULL) = (status = 'completed')),
+    -- Only a full, completed update check has a score, and it must have one.
+    -- A failed or files-only run can therefore never be shown as Low, and a
+    -- first-install check never gets a score.
+    CHECK ((score IS NOT NULL) = (mode = 'update' AND scope IS 'full')),
     CHECK ((error IS NOT NULL) = (status = 'failed'))
 );
 

@@ -1,4 +1,4 @@
-"""Reading and comparing extensions without running them. Built in Phase 3.
+"""Reading and comparing extensions without running them.
 
 Comparing recorded behaviour is added in Phase 5.
 """

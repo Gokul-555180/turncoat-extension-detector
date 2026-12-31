@@ -11,7 +11,7 @@ Turncoat is a local web app that checks Chrome extensions (Manifest V3 only) for
 
 It should stay small, open and explainable, with evidence for every finding.
 
-**Status: In development.** Phases 1 and 2 are built. Phase 3, file analysis, is next: settle its [open decisions](docs/ARCHITECTURE.md#open-decisions) with the project owner before starting. Describe unbuilt features as planned, and never document results or commands that have not been tested.
+**Status: In development.** Phases 1 to 3 are built. Phase 4, sandbox runs and traffic capture, is next: settle its [open decisions](docs/ARCHITECTURE.md#open-decisions) with the project owner before starting. Describe unbuilt features as planned, and never document results or commands that have not been tested.
 
 Read these before making changes:
 
@@ -32,6 +32,7 @@ turncoat-extension-detector/
 │   ├── config.py            Ports, limits and scoring values
 │   ├── models.py            Data types passed between modules
 │   ├── runs.py              Starts and ends runs, and deletes their files
+│   ├── worker.py            Runs queued checks in the background, one at a time
 │   ├── lock.py              Allows only one running copy
 │   ├── api/                 HTTP endpoints
 │   ├── integrity/           Safe upload, hashing, extraction and deletion
@@ -83,13 +84,15 @@ The score is for update checks only.
 | Category, counted once and only if new | Points |
 | --- | ---: |
 | Sensitive permission: `cookies`, `webRequest`, `scripting`, `tabs`, `history` or `clipboardRead` | 15 |
-| Access to all websites: `<all_urls>` or `*://*/*` | 15 |
+| Access to all websites: `<all_urls>` or any pattern whose host is exactly `*`, in permissions or content scripts | 15 |
 | Contacts a new server: new host or port | 20 |
 | Sends decoy data, as plain text or Base64 | 50 |
 
 Levels: 0–29 Low, 30–59 Medium, 60–100 High.
 
 Upload limits: 20 MB for each ZIP, 50 MB unpacked, 2000 files, 1 MB for `manifest.json`. Uploads that are never analysed are deleted after 1 hour.
+
+Until Phase 5, a check completes as "files only", with no score and no level. Never show that as 0 or Low.
 
 Never present Low as "safe". It means nothing suspicious was seen in this test.
 

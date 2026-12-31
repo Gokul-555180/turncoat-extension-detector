@@ -1,4 +1,7 @@
-"""The few manifest checks needed to accept an upload. Phase 3 reads the rest."""
+"""The few manifest checks needed to accept an upload.
+
+backend/analysis/manifest.py reads the rest once the files are unpacked.
+"""
 
 import json
 import re

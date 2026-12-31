@@ -18,6 +18,8 @@ def create_app(
     app = Flask(__name__, static_folder=None)
     app.config["DATABASE"] = instance_dir / "turncoat.db"
     app.config["UPLOAD_DIR"] = instance_dir / "uploads"
+    # Called after each accepted upload. __main__ sets it to wake the worker.
+    app.config["ON_RUN_QUEUED"] = lambda: None
 
     init_db(app.config["DATABASE"])
     register_guard(app, port)

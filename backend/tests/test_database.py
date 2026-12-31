@@ -15,11 +15,11 @@ def db(database):
         yield connection
 
 
-def add_run(db, mode="update", status="queued", score=None, level=None, error=None):
+def add_run(db, mode="update", status="queued", score=None, level=None, error=None, scope=None):
     db.execute(
-        "INSERT INTO runs (id, mode, status, created_at, score, level, error)"
-        " VALUES ('run', ?, ?, ?, ?, ?, ?)",
-        (mode, status, NOW, score, level, error),
+        "INSERT INTO runs (id, mode, status, created_at, score, level, error, scope)"
+        " VALUES ('run', ?, ?, ?, ?, ?, ?, ?)",
+        (mode, status, NOW, score, level, error, scope),
     )
 
 
@@ -61,7 +61,12 @@ def test_starting_again_keeps_existing_data(db, database):
 
 
 def test_completed_update_has_a_score(db):
-    add_run(db, status="completed", score=100, level="high")
+    add_run(db, status="completed", score=100, level="high", scope="full")
+
+
+@pytest.mark.parametrize("mode", ["update", "first_install"])
+def test_files_only_run_has_no_score(db, mode):
+    add_run(db, mode=mode, status="completed", scope="files_only")
 
 
 @pytest.mark.parametrize(
@@ -69,12 +74,17 @@ def test_completed_update_has_a_score(db):
     [
         {"status": "failed", "error": "Browser crashed", "score": 0, "level": "low"},
         {"status": "running", "score": 0, "level": "low"},
+        {"status": "completed", "scope": "full"},
+        {"status": "completed", "scope": "full", "score": 0},
         {"status": "completed"},
-        {"status": "completed", "score": 0},
+        {"status": "completed", "score": 0, "level": "low"},
+        {"status": "completed", "scope": "files_only", "score": 0, "level": "low"},
+        {"status": "running", "scope": "files_only"},
         {"status": "failed"},
         {
             "mode": "first_install",
             "status": "completed",
+            "scope": "full",
             "score": 50,
             "level": "medium",
         },
@@ -82,8 +92,12 @@ def test_completed_update_has_a_score(db):
     ids=[
         "failed run with a score",
         "unfinished run with a score",
-        "completed update without a score",
+        "full update without a score",
         "score without a level",
+        "completed run without a scope",
+        "scored run without a scope",
+        "files-only run with a score",
+        "unfinished run with a scope",
         "failed run without a reason",
         "first install with a score",
     ],
@@ -171,3 +185,35 @@ def test_old_database_with_data_is_never_deleted(database):
 
     with closing(connect(database)) as db:
         assert db.execute("SELECT count(*) FROM runs").fetchone()[0] == 1
+
+
+def test_version_2_database_keeps_its_data(database):
+    init_db(database)
+    with closing(sqlite3.connect(database)) as old, old:
+        old.execute("DROP TABLE runs")
+        old.execute(
+            "CREATE TABLE runs (id TEXT PRIMARY KEY, mode TEXT NOT NULL,"
+            " status TEXT NOT NULL, created_at TEXT NOT NULL, finished_at TEXT,"
+            " error TEXT, score INTEGER, level TEXT,"
+            " CHECK ((score IS NOT NULL) = (mode = 'update' AND status = 'completed')))"
+        )
+        add_run_v2 = "INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+        old.execute(add_run_v2, ("run", "update", "failed", NOW, NOW, "x", None, None))
+        old.execute(
+            add_run_v2, ("done", "first_install", "completed", NOW, NOW, *[None] * 3)
+        )
+        add_file(old)
+        old.execute("PRAGMA user_version = 2")
+
+    init_db(database)
+    init_db(database)
+
+    with closing(connect(database)) as db:
+        rows = db.execute("SELECT id, scope, error FROM runs ORDER BY rowid")
+        assert [tuple(r) for r in rows] == [("run", None, "x"), ("done", "full", None)]
+        assert db.execute("SELECT count(*) FROM uploaded_files").fetchone()[0] == 1
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        # The other tables must still point to the new runs table.
+        db.execute("DELETE FROM runs WHERE id = 'run'")
+        assert db.execute("SELECT count(*) FROM uploaded_files").fetchone()[0] == 0
+        add_run(db, mode="update", status="completed", scope="files_only")

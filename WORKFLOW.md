@@ -3,7 +3,7 @@
 How Turncoat will turn an uploaded extension into a report. The main path is an update check. [First-install checks](#first-install-check) reuse the same steps with a different baseline.
 
 > [!NOTE]
-> **Status: In development.** Uploading and every check in steps 1 and 2 are built. Unpacking for analysis is built and tested, but nothing uses it until analysis exists. The rest of this document, including the diagrams, describes the planned design. See the [roadmap](docs/ROADMAP.md).
+> **Status: In development.** Steps 1 to 3, and step 2 of the [first-install check](#first-install-check), are built. A check ends after them, marked "files only", with no score and no level. The rest of this document, including the diagrams, describes the planned design. See the [roadmap](docs/ROADMAP.md).
 
 [System architecture](#system-architecture) ·
 [User journey](#user-journey) ·
@@ -77,7 +77,7 @@ The frontend talks to the backend through the endpoints in [docs/API.md](docs/AP
 
 ### 1. Upload
 
-The user selects two ZIP files, the old version and the new version, and clicks **Analyse** (labelled **Upload** until analysis is built). Both versions must use Manifest V3.
+The user selects two ZIP files, the old version and the new version, and clicks **Analyse** (labelled **Upload** until the report page is built). Both versions must use Manifest V3.
 
 The browser computes a SHA-256 hash of each file before sending it. The server computes it again, and the two must match. Requests from other websites are refused.
 
@@ -99,11 +99,16 @@ A CRC catches accidental damage, not deliberate tampering. See [Architecture](do
 
 ### 3. Compare the code
 
+The check starts in the background right after the upload. Only one check runs at a time, and the others wait their turn.
+
 This is the static comparison. Nothing is executed. Turncoat looks for what the new version adds:
 
-- permissions
-- website access
+- permissions, including optional ones
+- website access, from `host_permissions` and content scripts
 - server addresses in the code
+- risky code, using the [same checks](#code-checks) as a first-install check
+
+A line of risky code that was changed in the update is reported as new. Optional permissions are reported but never scored, because Chrome asks the user before granting them. An optional permission that becomes required counts as new.
 
 A new address found in the code is a lead, not proof. The "contacts a new server" category scores only when a server is actually contacted during a test run.
 
@@ -139,7 +144,7 @@ Each category counts once, and only if it is new in the new version. The maximum
 | Category | Points | Found in |
 | --- | ---: | --- |
 | New sensitive permission: `cookies`, `webRequest`, `scripting`, `tabs`, `history` or `clipboardRead` | 15 | Step 3 |
-| New access to all websites: `<all_urls>` or `*://*/*` | 15 | Step 3 |
+| New access to all websites: `<all_urls>` or any pattern whose host is exactly `*`, in permissions or content scripts | 15 | Step 3 |
 | Contacts a new server: new host or port | 20 | Step 7 |
 | Sends decoy data | 50 | Step 7 |
 
@@ -170,7 +175,7 @@ There is only one ZIP and no old version, so the baseline is a clean browser.
 
 1. **Upload, extract and check** the file exactly as in steps 1 and 2.
 2. **Read the files** and flag:
-   - broad permissions, or ones that do not fit the extension's stated purpose
+   - broad permissions, or ones that the extension's [stated purpose](#stated-purpose) does not mention
    - `eval` or `new Function`
    - heavily obfuscated code
    - code loaded from a remote server
@@ -180,7 +185,27 @@ There is only one ZIP and no old version, so the baseline is a clean browser.
 4. **Repeat the same actions** with the extension loaded.
 5. **Compare** the two recordings and keep what appears only with the extension.
 
-The report shows two separate lists: **what it can do**, from the files, and **what it did**, from the test runs. There is no score. Compared with an empty browser everything looks new, so the update score would be misleading.
+The report shows two separate lists: **what it can do**, from the files, and **what it did**, from the test runs. There is no score. Compared with an empty browser everything looks new, so the update score would be misleading. Until test runs are built, the "what it did" list is missing rather than empty.
+
+### Code checks
+
+Each match is a lead, not proof.
+
+| Check | What it looks for |
+| --- | --- |
+| Text run as code | `eval(` and `new Function(` |
+| Obfuscated code | In one file: 20 or more generated names such as `_0x3fa2c1`, 50 or more ordinary letters or digits written as escapes such as `\x61`, or code written only with `[]()!+` |
+| Code from a server | Scripts, imports and workers loaded from a web address |
+| Server addresses | Every `http`, `https`, `ws` and `wss` address, shown as host and port |
+| Delayed activation | Alarms, timers of 1 hour or more, and comparisons with a fixed date |
+
+Every file is read as text, except pictures, fonts, sound, video and PDF files that hold binary data and that the manifest does not run. This is a search for known patterns, so a determined author can avoid it.
+
+### Stated purpose
+
+The stated purpose is the name and description in the manifest. Turncoat has a short list of English words for each sensitive permission and for access to all websites. If none of them appear, it warns that no reason is mentioned.
+
+The author writes that text, so it can raise a warning but never lower one. A matching word is not reported and does not mean the access is safe or explained: the permission is listed either way. **An author can add keywords to avoid the warning.** An honest extension described in another language may get one.
 
 ## Full sequence
 

@@ -26,6 +26,18 @@ MAX_MANIFEST_BYTES = 1024 * 1024
 MAX_WAITING_SECONDS = 60 * 60
 CLEANUP_INTERVAL_SECONDS = 60
 
+# How long the worker waits after an unexpected error before it tries again.
+WORKER_RETRY_SECONDS = 5
+
+# File analysis. The limits stop a hostile extension from flooding the report
+# or the memory. Each applies to one type of finding, so that a flood of one
+# type can never hide another.
+MAX_FINDINGS_PER_TYPE = 100
+MAX_MATCHES_PER_TYPE = 10_000
+MIN_OBFUSCATED_NAMES = 20  # names such as _0x3fa2c1 in one file
+MIN_ESCAPED_LETTERS = 50  # ordinary letters written as \x61 in one file
+LONG_DELAY_MS = 60 * 60 * 1000
+
 SENSITIVE_PERMISSIONS = frozenset(
     {"cookies", "webRequest", "scripting", "tabs", "history", "clipboardRead"}
 )

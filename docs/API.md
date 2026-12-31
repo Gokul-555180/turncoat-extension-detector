@@ -3,16 +3,16 @@
 The interface between the frontend and the backend.
 
 > [!NOTE]
-> **`GET /api/health` and `POST /api/runs` are built.** The other endpoints are the planned contract and may change as each phase is built. Until then `GET /api/runs` returns 405 and the two `/api/runs/{id}` addresses return 404.
+> **`GET /api/health`, `POST /api/runs` and `GET /api/runs/{id}` are built.** The other two endpoints are the planned contract and may change. Until then `GET /api/runs` returns 405 and `/api/runs/{id}/requests` returns 404.
 
 Base address: `http://127.0.0.1:5000`. All responses are JSON, including errors. Times are ISO 8601 in UTC.
 
 | Method | Path | Purpose | Status |
 | --- | --- | --- | --- |
 | GET | `/api/health` | Check that the backend is running | Built |
-| POST | `/api/runs` | Upload files and queue a check | Built. Checks start running in later phases |
+| POST | `/api/runs` | Upload files and queue a check | Built |
 | GET | `/api/runs` | List past checks | Phase 5 |
-| GET | `/api/runs/{id}` | Status and result of one check | Phase 5 |
+| GET | `/api/runs/{id}` | Status and result of one check | Built. Test runs and scores arrive in Phases 4 and 5 |
 | GET | `/api/runs/{id}/requests` | Summary of the requests made during a check | Phase 5 |
 
 ## Who may call the API
@@ -50,7 +50,7 @@ Request type: `multipart/form-data`.
 
 Hashes are 64 lowercase hexadecimal characters. Each ZIP can be at most 20 MB, so an update check can send two files of that size. `manifest.json` must be at the top level of the ZIP and at most 1 MB.
 
-**202:** the files passed every integrity check and the run is queued. No analysis exists yet, so the run stays queued until the files are deleted after 1 hour. It is then marked `failed`.
+**202:** the files passed every integrity check and the run is queued. A background worker starts it as soon as no other check is running. Read the result from `GET /api/runs/{id}`. A run still waiting after 1 hour has its files deleted and is marked `failed`.
 
 ```json
 { "id": "RUN_ID", "status": "queued" }
@@ -67,7 +67,7 @@ Hashes are 64 lowercase hexadecimal characters. Each ZIP can be at most 20 MB, s
 | 400 | `unsupported_extension` | No valid `manifest.json` at the top level, or not Manifest V3 |
 | 413 | `too_large` | Over the upload, unpacked, file-count or `manifest.json` size limit |
 
-A rejected upload leaves nothing behind: no file and no run.
+A rejected upload leaves nothing behind: no file and no run. If a file is in use and cannot be deleted at once, Turncoat tries again every minute.
 
 ## GET /api/runs
 
@@ -92,13 +92,23 @@ A rejected upload leaves nothing behind: no file and no run.
 
 `status` is `queued`, `running`, `completed` or `failed`.
 
-**200, completed update check**
+`scope` says how much of a completed check was done. It is `null` until then.
+
+| `scope` | Meaning |
+| --- | --- |
+| `files_only` | Only the files were read. The extension was never run. Every check ends this way until Phase 5 |
+| `full` | The extension was also run (Phase 5) |
+
+A `files_only` update check has `null` for both `score` and `level`. **Show it as "files only", never as 0 or Low.**
+
+**200, completed update check** with `scope` `full`, as planned for Phase 5
 
 ```json
 {
   "id": "RUN_ID",
   "mode": "update",
   "status": "completed",
+  "scope": "full",
   "created_at": "2026-01-01T12:00:00Z",
   "finished_at": "2026-01-01T12:01:00Z",
   "error": null,
@@ -134,7 +144,31 @@ A completed **first-install check** has no `score`, `level` or `findings`. It ha
 { "can_do": [], "did": [] }
 ```
 
+With `scope` `files_only`, `did` is `null`, because nothing was run. An empty list would wrongly say that the extension did nothing.
+
 A **failed** run has a message in `error` and no result fields. It must never be shown as low risk.
+
+**Finding categories**
+
+| `category` | Meaning | Scored |
+| --- | --- | --- |
+| `sensitive_permission` | A sensitive permission | Yes |
+| `all_websites` | Access to all websites | Yes |
+| `new_server` | Contacted a new server (Phase 5) | Yes |
+| `decoy_sent` | Sent decoy data (Phase 5) | Yes |
+| `other_permission` | Any other permission, or a website pattern in `permissions`, which Chrome ignores | No |
+| `website_access` | Access to some websites, or wider access when the old version already had all websites | No |
+| `optional_access` | A permission or website that the extension can ask the user for later | No |
+| `unusual_permission` | The name and description mention no reason for this access. First-install checks only | No |
+| `dynamic_code` | Can run text as code | No |
+| `obfuscated_code` | Obfuscated code | No |
+| `remote_code` | Loads code from a server | No |
+| `hardcoded_server` | A server address in the code. Not proof that it is contacted | No |
+| `delayed_activation` | Signs that code waits before it runs | No |
+
+"Scored" applies to update checks only. A missing `unusual_permission` finding never means that the access is safe or explained.
+
+At most 100 findings of each category are listed, and one more then says how many were left out. Each category has its own limit, so many findings of one kind cannot hide another. Turncoat stops reading a kind of code match after 10,000 and says so in a finding.
 
 **404:** `not_found`.
 

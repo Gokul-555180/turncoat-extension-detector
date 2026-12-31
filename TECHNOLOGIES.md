@@ -24,7 +24,7 @@ What each technology does in Turncoat, and why it was chosen.
 
 ## Python
 
-**What it does here:** checks uploaded files today. Later it will also compare the two versions, calculate the score and prepare the report.
+**What it does here:** checks uploaded files, reads their manifest and code, and compares the two versions. Later it will also compare behaviour, calculate the score and prepare the report.
 
 **Why it was chosen:** Flask, Playwright and mitmproxy can all be used from Python, so the whole analysis can stay in one language. Its standard library also reads ZIP and JSON files, which covers extension packages and their manifests.
 

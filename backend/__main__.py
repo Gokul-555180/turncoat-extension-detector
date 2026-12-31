@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 import sys
 import threading
 import time
@@ -11,6 +12,7 @@ from pathlib import Path
 from backend import config, create_app
 from backend.lock import AlreadyRunning, lock_instance
 from backend.runs import clear_expired, clear_leftovers
+from backend.worker import Worker
 
 log = logging.getLogger(__name__)
 
@@ -25,10 +27,22 @@ def clean_up_regularly(database: Path, upload_dir: Path) -> None:
             log.exception("Cleaning up old uploads failed")
 
 
+def read_port() -> int:
+    """Return the backend's port, or stop with a message if it is not valid."""
+    # The port can be changed because macOS often uses 5000 for AirPlay.
+    value = os.environ.get("TURNCOAT_PORT")
+    if value is None:
+        return config.BACKEND_PORT
+    if not re.fullmatch(r"[0-9]{1,5}", value) or not 1 <= int(value) <= 65535:
+        sys.exit(
+            f"TURNCOAT_PORT must be a whole number from 1 to 65535, not {value!r}."
+        )
+    return int(value)
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
-    # The port can be changed because macOS often uses 5000 for AirPlay.
-    port = int(os.environ.get("TURNCOAT_PORT", config.BACKEND_PORT))
+    port = read_port()
     try:
         lock = lock_instance(config.INSTANCE_DIR)
     except AlreadyRunning:
@@ -39,6 +53,9 @@ def main() -> None:
         folders = app.config["DATABASE"], app.config["UPLOAD_DIR"]
         clear_leftovers(*folders)
         threading.Thread(target=clean_up_regularly, args=folders, daemon=True).start()
+        worker = Worker(*folders)
+        app.config["ON_RUN_QUEUED"] = worker.wake
+        threading.Thread(target=worker.run_forever, daemon=True).start()
         app.run(host=config.HOST, port=port)
 
 

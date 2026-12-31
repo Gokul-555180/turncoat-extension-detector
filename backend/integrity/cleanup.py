@@ -13,6 +13,10 @@ log = logging.getLogger(__name__)
 
 RUN_ID = re.compile(r"[0-9a-f]{32}")
 
+# Folders that could not be deleted yet. Kept in memory only, because startup
+# deletes every leftover anyway.
+_undeleted: set[Path] = set()
+
 
 def run_folder(upload_dir: Path, run_id: str) -> Path:
     """Return a run's folder. Raise if the ID could point anywhere else."""
@@ -33,8 +37,21 @@ def delete_run_files(upload_dir: Path, run_id: str) -> bool:
             shutil.rmtree(folder)  # does not follow links either
     except OSError as error:
         log.error("Could not delete the files of run %s: %s", run_id, error)
+        _undeleted.add(folder)
         return False
+    _undeleted.discard(folder)
     return True
+
+
+def retry_failed_deletions(upload_dir: Path) -> None:
+    """Try again to delete files that were in use, rejected uploads included.
+
+    Only folders whose deletion already failed are touched, never an upload
+    that is still arriving.
+    """
+    for folder in list(_undeleted):
+        if folder.parent == upload_dir:
+            delete_run_files(upload_dir, folder.name)
 
 
 def stored_run_ids(upload_dir: Path) -> list[str]:

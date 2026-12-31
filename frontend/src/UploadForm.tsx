@@ -58,9 +58,9 @@ export function UploadForm() {
         {error && <p className="error">{error}</p>}
         {result && (
           <p>
-            Accepted. The files passed every integrity check. Analysis is not
-            built yet, so they will be deleted automatically. Run ID:{" "}
-            <code>{result}</code>
+            Accepted. The files passed every integrity check and are waiting to
+            be read. The report page is not built yet. Until then, the result is
+            at <code>/api/runs/{result}</code>
           </p>
         )}
       </div>
