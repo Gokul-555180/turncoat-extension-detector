@@ -3,7 +3,7 @@
 How Turncoat will turn an uploaded extension into a report. The main path is an update check. [First-install checks](#first-install-check) reuse the same steps with a different baseline.
 
 > [!NOTE]
-> **Status: In development.** Steps 1 and 2 are built. The rest of this document describes the planned design. See the [roadmap](docs/ROADMAP.md).
+> **Status: In development.** Uploading and every check in steps 1 and 2 are built. Unpacking for analysis is built and tested, but nothing uses it until analysis exists. The rest of this document, including the diagrams, describes the planned design. See the [roadmap](docs/ROADMAP.md).
 
 [System architecture](#system-architecture) ·
 [User journey](#user-journey) ·
@@ -87,11 +87,11 @@ Uploaded archives are untrusted. Turncoat reads every entry to verify its CRC, a
 
 - **Damage:** an entry that fails its CRC check.
 - **Path traversal:** files that try to write outside their own folder.
-- **Symlinks, encrypted entries or duplicate entries.**
+- **Symlinks, special files, encrypted entries or duplicate entries.**
 - **Hidden data or unusable names:** content outside the listed files, or file names that some systems cannot store.
 - **Oversized archives:** a ZIP over 20 MB, more than 50 MB unpacked, or more than 2000 files.
 
-Each version must contain a valid `manifest.json`. If any check fails, the user sees a clear error and the analysis stops. Turncoat never repairs a damaged file and never silently skips an entry.
+Each version must have a valid `manifest.json` at the top level of the ZIP, not inside another folder. If any check fails, the user sees a clear error and the analysis stops. Turncoat never repairs a damaged file and never silently skips an entry.
 
 Uploaded and unpacked files are deleted as soon as the check ends, whether it succeeds or fails. An upload that is never analysed is deleted after 1 hour.
 
@@ -157,9 +157,8 @@ The report shows:
 
 - the score and level
 - what changed between the versions
-- the evidence: address, time and data sent
+- the evidence: the address of each suspicious request, and whether it carried decoy data
 - advice on what to do next
-
 
 The recordings are then deleted. Only a summary of each request is kept: method, address without the query string, and whether decoy data was seen.
 

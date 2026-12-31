@@ -3,7 +3,7 @@
 What each technology does in Turncoat, and why it was chosen.
 
 > [!NOTE]
-> **Status: In development.** Python, Flask, SQLite, pytest and the frontend tools are in use. Playwright and mitmproxy are installed but not used until Phase 4. Exact versions are in [`requirements.txt`](requirements.txt) and [`frontend/package.json`](frontend/package.json).
+> **Status: In development.** Python, Flask, SQLite, pytest and the frontend tools are in use. Playwright and mitmproxy are installed but not used until Phase 4, and the fake login page and local test servers do not exist yet. Each section describes the full planned role. Exact versions are in [`requirements.txt`](requirements.txt) and [`frontend/package.json`](frontend/package.json).
 
 [Back to README](README.md) · [Workflow](WORKFLOW.md)
 
@@ -24,7 +24,7 @@ What each technology does in Turncoat, and why it was chosen.
 
 ## Python
 
-**What it does here:** extracts the uploaded files, compares the two versions, calculates the score and prepares the report.
+**What it does here:** checks uploaded files today. Later it will also compare the two versions, calculate the score and prepare the report.
 
 **Why it was chosen:** Flask, Playwright and mitmproxy can all be used from Python, so the whole analysis can stay in one language. Its standard library also reads ZIP and JSON files, which covers extension packages and their manifests.
 
@@ -62,9 +62,9 @@ What each technology does in Turncoat, and why it was chosen.
 
 ## mitmproxy
 
-**What it does here:** sits between the test browser and the local servers and records every outgoing request. Requests meant for the internet are answered with a stub, so nothing leaves the computer. These recordings provide the evidence in the report.
+**What it does here:** sits between the test browser and the local servers and records every outgoing request. Requests meant for the internet are answered with a stub, so nothing leaves the computer. The recordings are deleted when the run ends. Only a summary of each request is kept, as evidence for the report.
 
-**Why it was chosen:** it shows the address, time and content of each request, can inspect HTTPS, and can be scripted in Python.
+**Why it was chosen:** it shows the address and content of each request, can inspect HTTPS, and can be scripted in Python.
 
 **What must be confirmed:**
 

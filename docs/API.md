@@ -3,7 +3,7 @@
 The interface between the frontend and the backend.
 
 > [!NOTE]
-> **`GET /api/health` and `POST /api/runs` are built.** The other endpoints are the planned contract and may change as each phase is built. Until then they do not work.
+> **`GET /api/health` and `POST /api/runs` are built.** The other endpoints are the planned contract and may change as each phase is built. Until then `GET /api/runs` returns 405 and the two `/api/runs/{id}` addresses return 404.
 
 Base address: `http://127.0.0.1:5000`. All responses are JSON, including errors. Times are ISO 8601 in UTC.
 
@@ -23,6 +23,8 @@ Only pages on this computer. Every request is checked before anything else happe
 | ---: | --- | --- |
 | 403 | `forbidden_host` | The `Host` header is not `localhost` or `127.0.0.1` on the app's port |
 | 403 | `forbidden_origin` | Another website sent the request. Only the app's own port and the development port 5173 are allowed |
+
+A request with no `Origin` header is allowed, so tools such as curl work. An `Origin` of `null` is refused.
 
 ## GET /api/health
 
@@ -46,7 +48,7 @@ Request type: `multipart/form-data`.
 | `single` | – | The ZIP |
 | `single_sha256` | – | Hash computed in the browser |
 
-Hashes are 64 lowercase hexadecimal characters. Each ZIP can be at most 20 MB, so an update check can send two files of that size.
+Hashes are 64 lowercase hexadecimal characters. Each ZIP can be at most 20 MB, so an update check can send two files of that size. `manifest.json` must be at the top level of the ZIP and at most 1 MB.
 
 **202:** the files passed every integrity check and the run is queued. No analysis exists yet, so the run stays queued until the files are deleted after 1 hour. It is then marked `failed`.
 
@@ -60,10 +62,10 @@ Hashes are 64 lowercase hexadecimal characters. Each ZIP can be at most 20 MB, s
 | ---: | --- | --- |
 | 400 | `invalid_request` | A field is missing, unexpected or malformed |
 | 400 | `hash_mismatch` | The file changed between the browser and the server |
-| 400 | `damaged_archive` | Not a readable ZIP, or a CRC check failed |
-| 400 | `unsafe_archive` | Path traversal, symlink, special file, encrypted or duplicate entry, a file name that is not allowed, unusual compression, or data hidden outside the listed files |
-| 400 | `unsupported_extension` | No valid `manifest.json`, or not Manifest V3 |
-| 413 | `too_large` | Over the upload, unpacked or file-count limit |
+| 400 | `damaged_archive` | Not a readable ZIP, an empty ZIP, or a CRC check failed |
+| 400 | `unsafe_archive` | Path traversal, symlink, special file, encrypted or duplicate entry, a file name that is not allowed, unusual compression, data hidden outside the listed files, or a CRX file instead of a ZIP |
+| 400 | `unsupported_extension` | No valid `manifest.json` at the top level, or not Manifest V3 |
+| 413 | `too_large` | Over the upload, unpacked, file-count or `manifest.json` size limit |
 
 A rejected upload leaves nothing behind: no file and no run.
 
@@ -171,7 +173,7 @@ Everything in this response comes from an untrusted extension. The frontend must
 
 ## Error format
 
-Used by every endpoint. Other possible codes are `not_found`, `method_not_allowed` and `internal_error`.
+Used by every endpoint. Other possible codes are `not_found`, `method_not_allowed`, `internal_error`, and `request_failed` for any other HTTP error.
 
 ```json
 { "error": { "code": "damaged_archive", "message": "notes.zip: This file is incomplete or is not a ZIP file. Please download a fresh copy and try again." } }

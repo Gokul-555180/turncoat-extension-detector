@@ -120,7 +120,7 @@ cd frontend
 npm run dev
 ```
 
-Open <http://127.0.0.1:5173>. The page should show **Status: ok** and an upload form. Press Ctrl+C in each terminal to stop.
+Open <http://127.0.0.1:5173>. The page should show **Status: ok** and an upload form. To try it, [make ZIPs of the two samples](samples/README.md#make-the-zip-files). Press Ctrl+C in each terminal to stop.
 
 ### 5. Run the tests
 

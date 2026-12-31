@@ -11,14 +11,14 @@ Turncoat is a local web app that checks Chrome extensions (Manifest V3 only) for
 
 It should stay small, open and explainable, with evidence for every finding.
 
-**Status: In development.** Phases 1 and 2 are built. Describe unbuilt features as planned, and never document results or commands that have not been tested.
+**Status: In development.** Phases 1 and 2 are built. Phase 3, file analysis, is next: settle its [open decisions](docs/ARCHITECTURE.md#open-decisions) with the project owner before starting. Describe unbuilt features as planned, and never document results or commands that have not been tested.
 
 Read these before making changes:
 
 - [README.md](README.md): overview, scoring and limitations
 - [WORKFLOW.md](WORKFLOW.md): how each step works
 - [TECHNOLOGIES.md](TECHNOLOGIES.md): what each technology is for
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): modules, data flow, safety design and open decisions
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): modules, data flow, safety design, and every decision made or still open
 - [docs/API.md](docs/API.md): the API contract
 - [docs/ROADMAP.md](docs/ROADMAP.md): the seven phases and when each is done
 
@@ -44,7 +44,7 @@ turncoat-extension-detector/
 ├── frontend/                React, TypeScript and Vite
 ├── samples/                 Notes versions 1 and 2
 ├── docs/                    Architecture, API and roadmap
-├── instance/                Database and uploads (created on start, not in git)
+├── instance/                Database, lock file and uploads (created when needed, not in git)
 ├── requirements.txt         Pinned Python dependencies
 └── pytest.ini
 ```
@@ -59,6 +59,8 @@ Run from the project folder. On Windows, use `.venv\Scripts\python` instead of `
 | Run the tests | `.venv/bin/python -m pytest` |
 | Start the frontend | `npm run dev` in `frontend/` |
 | Check and build the frontend | `npm run build` in `frontend/` |
+
+Set `TURNCOAT_PORT` in both terminals to move the backend off port 5000.
 
 ## Build order
 
@@ -87,7 +89,7 @@ The score is for update checks only.
 
 Levels: 0–29 Low, 30–59 Medium, 60–100 High.
 
-Upload limits: 20 MB for each ZIP, 50 MB unpacked, 2000 files. Uploads that are never analysed are deleted after 1 hour.
+Upload limits: 20 MB for each ZIP, 50 MB unpacked, 2000 files, 1 MB for `manifest.json`. Uploads that are never analysed are deleted after 1 hour.
 
 Never present Low as "safe". It means nothing suspicious was seen in this test.
 
@@ -104,6 +106,7 @@ Never present Low as "safe". It means nothing suspicious was seen in this test.
 ## Safety rules
 
 - Use only fake data and the project's own sample extensions.
+- Keep the `Host` and `Origin` checks in `backend/api/guard.py` on every endpoint.
 - Keep all test traffic on localhost. The proxy must never forward a request to the internet.
 - Never run real malware or use real accounts.
 - Never commit certificates, keys, browser profiles or uploaded files.
